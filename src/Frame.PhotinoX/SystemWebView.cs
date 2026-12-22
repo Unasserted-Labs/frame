@@ -101,7 +101,7 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         public void Show() => view.Show();
         public void Hide() => view.Hide();
         public void Minimize() => view.Minimize();
-        public void Focus() { view.Show(); view.Restore(); view.BringToFront(); }
+        public void Focus() => view.BringToFront();
         public void Resize(int width, int height) => view.SetSize(width, height);
         public void Close() { closing = true; view.Close(); }
         public void Send(string message) => view.SendWebMessage(message);

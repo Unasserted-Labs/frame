@@ -9,5 +9,5 @@ feed.mkdir(parents=True, exist_ok=True)
 for project in ('Frame', 'Frame.PhotinoX', 'Frame.AspNetCore', 'Frame.Tray'):
     run(['dotnet', 'pack', str(root / 'src' / project / (project + '.csproj')),
          '-c', 'Release', '-m:1', '-o', str(feed)], check=True, cwd=root)
-    if not (feed / f'UnassertedLabs.{project}.0.1.0-dev.1.nupkg').is_file():
+    if not (feed / f'UnassertedLabs.{project}.0.1.0-dev.2.nupkg').is_file():
         raise SystemExit('Missing expected package for ' + project)
