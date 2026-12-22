@@ -19,7 +19,15 @@ public sealed class SingleInstance : IDisposable
     /// Cancellation and timeout apply to acquisition only.
     /// </summary>
     public static SingleInstance? Acquire(string id, Action activate, TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AcquireCore(id, activate, timeout, cancellationToken, true);
+
+    /// <summary>Like Acquire, but a duplicate background launch never opens a window.</summary>
+    public static SingleInstance? AcquireQuietly(string id, Action activate) =>
+        AcquireCore(id, activate, null, default, false);
+
+    private static SingleInstance? AcquireCore(string id, Action activate, TimeSpan? timeout,
+        CancellationToken cancellationToken, bool signal)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(activate);
@@ -42,6 +50,7 @@ public sealed class SingleInstance : IDisposable
         }
 
         gate.Dispose();
+        if (!signal) return null;
         using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, Options);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(wait);

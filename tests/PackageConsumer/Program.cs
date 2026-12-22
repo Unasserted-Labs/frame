@@ -28,7 +28,7 @@ File.WriteAllText(index, """
     """);
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
 var received = false;
-var app = new FrameApp(new SystemWebView("FramePackageCheck"));
+var app = FrameDesktop.Create("FramePackageCheck");
 var code = app.Run(ui => ui.Open("demo", new("Package check", new(index)), window =>
     window.Bind("mounted", () =>
     {

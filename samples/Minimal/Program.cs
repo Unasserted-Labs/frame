@@ -1,6 +1,6 @@
 using Frame;
 
-var app = new FrameApp(new SystemWebView("FrameDemo"));
+var app = FrameDesktop.Create("FrameDemo");
 var page = new Uri(Path.Combine(AppContext.BaseDirectory, "index.html"));
 var verified = false;
 var smoke = args.Contains("--smoke");

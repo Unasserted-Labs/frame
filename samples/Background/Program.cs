@@ -2,7 +2,7 @@ using Frame;
 using System.Diagnostics;
 using System.Text.Json;
 
-var app = new FrameApp(new SystemWebView("FrameBackground"), background: true);
+var app = FrameDesktop.Create("FrameBackground", background: true);
 var page = new Uri(Path.Combine(AppContext.BaseDirectory, "index.html"));
 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
 void Emit(object data) => Console.WriteLine(JsonSerializer.Serialize(data));

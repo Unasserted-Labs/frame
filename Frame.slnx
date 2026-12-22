@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
+    <Project Path="src/Frame.Desktop/Frame.Desktop.csproj" />
     <Project Path="src/Frame.PhotinoX/Frame.PhotinoX.csproj" />
     <Project Path="src/Frame.Tray/Frame.Tray.csproj" />
     <Project Path="src/Frame/Frame.csproj" />

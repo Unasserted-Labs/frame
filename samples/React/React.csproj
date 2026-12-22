@@ -4,7 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
-    <ProjectReference Include="../../src/Frame.PhotinoX/Frame.PhotinoX.csproj" />
+    <ProjectReference Include="../../src/Frame.Desktop/Frame.Desktop.csproj" />
     <Content Include="dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

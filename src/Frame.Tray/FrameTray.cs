@@ -3,7 +3,10 @@ using System.Diagnostics;
 
 namespace Frame;
 
-public sealed record TrayMenuItem(string Label, Action Invoke);
+public sealed record TrayMenuItem(string Label, Action Invoke)
+{
+    public Func<bool>? IsChecked { get; init; }
+}
 
 /// <summary>
 /// A menu for a background process. Keep callbacks short and post window work to its UI thread.

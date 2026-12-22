@@ -65,6 +65,12 @@ internal sealed class WindowsTray(string title, TrayMenuItem[] items, byte[]? ic
         finally { File.Delete(file); }
     }
 
+    private static bool Checked(TrayMenuItem item)
+    {
+        try { return item.IsChecked?.Invoke() == true; }
+        catch { return false; } // Never unwind into the native message pump.
+    }
+
     private void ShowMenu(nint window)
     {
         var menu = CreatePopupMenu();
@@ -72,7 +78,7 @@ internal sealed class WindowsTray(string title, TrayMenuItem[] items, byte[]? ic
         try
         {
             for (int i = 0; i < Items.Length; i++)
-                if (!AppendMenuW(menu, 0, (nuint)(i + 1), Items[i].Label.Replace("&", "&&"))) return;
+                if (!AppendMenuW(menu, Checked(Items[i]) ? 8u : 0u, (nuint)(i + 1), Items[i].Label.Replace("&", "&&"))) return;
             if (!GetCursorPos(out var pos)) return;
             SetForegroundWindow(window);
             var selected = TrackPopupMenu(menu, 0x102, pos.X, pos.Y, 0, window, 0);

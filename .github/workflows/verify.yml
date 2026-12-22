@@ -81,3 +81,23 @@ jobs:
           name: frame-development-feed
           path: artifacts/feed/*.nupkg
           if-no-files-found: error
+
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 8fc8639f93c37062a7d8479ab46911e75375717f
+          path: artifacts/previous
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate existing package APIs against dev.4
+        run: |
+          python artifacts/previous/eng/pack.py artifacts/baseline
+          for project in Frame Frame.Tray Frame.AspNetCore Frame.PhotinoX; do
+            dotnet pack "src/$project" -c Release -p:EnablePackageValidation=true \
+              -p:PackageValidationBaselineVersion=0.1.0-dev.4 \
+              -p:RestoreAdditionalProjectSources="$PWD/artifacts/baseline"
+          done

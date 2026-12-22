@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Frame.PhotinoX/Frame.PhotinoX.csproj" />
+    <ProjectReference Include="../../src/Frame.Desktop/Frame.Desktop.csproj" />
     <None Include="../Minimal/index.html" Link="index.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

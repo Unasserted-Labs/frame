@@ -19,15 +19,15 @@ dotnet run -c Release --project samples/Tray
 using Frame;
 
 var page = new Uri(Path.Combine(AppContext.BaseDirectory, "index.html"));
-var app = new FrameApp(new SystemWebView("Reader"));
+var app = FrameDesktop.Create("Reader");
 return app.Run(ui => ui.Open("main", new("Reader", page, 1200, 800)));
 ```
 
-Copy index.html to the output. Call Run on the process main thread. The last window closes the foreground application. Pass background: true to keep the dispatcher running and use Post to request work or exit. SystemWebView.RuntimeInfo checks the native dependency and WebView2 availability. FRAME does not silently install a browser. A Linux loader error can also mean a missing system dependency, check the native .so with ldd.
+Copy index.html to the output. Call Run on the process main thread. The last window closes the foreground application. Pass background: true to keep the dispatcher running and use Post to request work or exit. The default provider checks the native dependency and WebView2 availability. FRAME does not silently install a browser. A Linux loader error can also mean a missing system dependency, check the native .so with ldd.
 
 ## Development feed
 
-Run `python eng/pack.py` at the pinned source revision. This creates four local NuGet packages in artifacts/feed at version `0.1.0-dev.4`. Add that directory as a package source for the project. Use the [standalone test project](tests/PackageConsumer) for exact package references. The core includes the provider contracts. The PhotinoX package supplies SystemWebView. Add AspNetCore for owned hosting, or Tray for a standalone menu. The tray does not need a WebView.
+Run `python eng/pack.py` at the pinned source revision. This creates five local NuGet packages in artifacts/feed at version `0.1.0-dev.5`. Add that directory as a package source for the project. Use the [standalone test project](tests/PackageConsumer) for exact package references. Reference only `UnassertedLabs.Frame.Desktop` for the desktop runtime. Add `UnassertedLabs.Frame.AspNetCore` for Kestrel helpers. [Runtime design and compatibility](DESIGN.md) explains how to change the default backend.
 
 Run `python eng/verify-package.py` from a desktop session to check the local feed using a temporary clean project and empty NuGet cache. On a headless Linux runner use xvfb-run -a. No publishing or global source registration is required. This review build has no adopted project license. PhotinoX and PhotinoX.Native are Apache-2.0 dependencies by ivanvoyager and TryPhotino, distributed via NuGet. Respect their license and that of the bundled WebView2 loader when redistributing applications.
 

@@ -1,7 +1,7 @@
 using Frame;
 
 var page = new Uri(Path.Combine(AppContext.BaseDirectory, "index.html"));
-var app = new FrameApp(new SystemWebView("FrameMultiple"), background: true);
+var app = FrameDesktop.Create("FrameMultiple", background: true);
 var loaded = 0;
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var exit = app.Run(ui =>

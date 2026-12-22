@@ -42,7 +42,7 @@ internal static class Program
         using var deadline = new CancellationTokenSource();
         if (smoke) deadline.CancelAfter(TimeSpan.FromSeconds(30));
 
-        var desktop = new FrameApp(new SystemWebView("FrameReact"));
+        var desktop = FrameDesktop.Create("FrameReact");
         var code = web.RunDesktop(desktop, ui =>
         {
             var options = new WindowOptions("Folder picker", web.DesktopOrigin(), 680, 460)

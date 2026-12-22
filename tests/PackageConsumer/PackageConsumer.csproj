@@ -5,9 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="UnassertedLabs.Frame" Version="[0.1.0-dev.4]" />
-    <PackageReference Include="UnassertedLabs.Frame.PhotinoX" Version="[0.1.0-dev.4]" />
-    <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[0.1.0-dev.4]" />
-    <PackageReference Include="UnassertedLabs.Frame.Tray" Version="[0.1.0-dev.4]" />
+    <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.5]" />
+    <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[0.1.0-dev.5]" />
   </ItemGroup>
 </Project>

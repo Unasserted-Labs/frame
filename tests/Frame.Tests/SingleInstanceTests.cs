@@ -22,6 +22,8 @@ public class SingleInstanceTests
         using var signals = new SemaphoreSlim(0);
         using var owner = SingleInstance.Acquire(id, () => signals.Release());
         Assert.NotNull(owner);
+        Assert.Null(SingleInstance.AcquireQuietly(id, () => { }));
+        Assert.Equal(0, signals.CurrentCount);
         using var other = SingleInstance.Acquire(id + "-other", () => { });
         Assert.NotNull(other);
 
