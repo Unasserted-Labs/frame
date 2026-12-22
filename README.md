@@ -1,3 +1,34 @@
 # FRAME
 
-A .NET desktop runtime for applications with web user interfaces.
+A .NET 10 application loop, native windows and optional background tray for local web interfaces. The first provider uses the system WebView through PhotinoX 5.7.0. You can run a local file with no server, bring an existing Generic Host or use Kestrel on loopback.
+
+## Run a sample
+
+Install .NET 10 SDK. Windows x64 needs the [Evergreen WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution). On Ubuntu install `libwebkit2gtk-4.1-0 libgtk-3-0t64 libnotify4` and use a graphical session. For tray notifications add `libnotify-bin`. macOS needs WKWebView, an interactive desktop and osascript for the optional status menu. macOS GUI support is provisional.
+
+```sh
+dotnet test -c Release
+dotnet run -c Release --project samples/Minimal
+dotnet run -c Release --project samples/Multiple
+dotnet run -c Release --project samples/Tray
+```
+
+[React](samples/React) adds a folder picker with TypeScript, Tailwind and a loopback server. [Background](samples/Background) accepts open, close and exit on stdin so the [benchmark harness](benchmarks) can drive repeated window lifetimes.
+
+```csharp
+using Frame;
+
+var page = new Uri(Path.Combine(AppContext.BaseDirectory, "index.html"));
+var app = new FrameApp(new SystemWebView("Reader"));
+return app.Run(ui => ui.Open("main", new("Reader", page, 1200, 800)));
+```
+
+Copy index.html to the output. Call Run on the process main thread. The last window closes the foreground application. Pass background: true to keep the dispatcher running and use Post to request work or exit. SystemWebView.RuntimeInfo checks the native dependency and WebView2 availability. FRAME does not silently install a browser. A Linux loader error can also mean a missing system dependency, check the native .so with ldd.
+
+## Development feed
+
+Run `python eng/pack.py` at the pinned source revision. This creates four local NuGet packages in artifacts/feed at version `0.1.0-dev.1`. Add that directory as a package source for the project. Use the [standalone test project](tests/PackageConsumer) for exact package references. The core includes the provider contracts. The PhotinoX package supplies SystemWebView. Add AspNetCore for owned hosting, or Tray for a standalone menu. The tray does not need a WebView.
+
+Run `python eng/verify-package.py` from a desktop session to check the local feed using a temporary clean project and empty NuGet cache. On a headless Linux runner use xvfb-run -a. No publishing or global source registration is required. This review build has no adopted project license. PhotinoX and PhotinoX.Native are Apache-2.0 dependencies by ivanvoyager and TryPhotino, distributed via NuGet. Respect their license and that of the bundled WebView2 loader when redistributing applications.
+
+Read the [architecture and security model](docs/architecture.md), [upstream audit](docs/baseline.md) and [measurements](benchmarks/README.md) before exposing any native command.

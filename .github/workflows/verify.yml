@@ -70,3 +70,14 @@ jobs:
           name: frame-runtime-linux-x64
           path: artifacts/runtime.ndjson
           if-no-files-found: error
+      - run: python eng/pack.py
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python eng/verify-package.py
+      - if: runner.os == 'Windows'
+        run: python eng/verify-package.py
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: frame-development-feed
+          path: artifacts/feed/*.nupkg
+          if-no-files-found: error
