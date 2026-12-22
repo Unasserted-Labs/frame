@@ -77,6 +77,10 @@ class TrayDriver:
             time.sleep(.04)
         raise TimeoutError('Tray menu did not open')
 
+    def workspace(self):
+        """Open the full workspace even when a primary click opens a panel."""
+        self._menu(0)
+
     def review(self):
         self._menu(1)
 

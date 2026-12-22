@@ -182,7 +182,7 @@ def benchmark(args, profile, port, run, emit):
             review = cycle % 2 == 1
             if cycle:
                 start = monotonic()
-                (tray.review if review else tray.open)()
+                (tray.review if review else tray.workspace)()
                 native = wait_for(lambda: window(args.kind, review), 20, "reopen", proc)
                 emit("reopen", cycle=cycle, review=review, mapped_ms=milliseconds(start))
             sleep(args.settle)
