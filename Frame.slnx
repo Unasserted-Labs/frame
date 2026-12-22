@@ -2,9 +2,12 @@
   <Folder Name="/samples/">
     <Project Path="samples/Minimal/Minimal.csproj" />
     <Project Path="samples/Multiple/Multiple.csproj" />
+    <Project Path="samples/Tray/Tray.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
     <Project Path="src/Frame.PhotinoX/Frame.PhotinoX.csproj" />
+    <Project Path="src/Frame.Tray/Frame.Tray.csproj" />
     <Project Path="src/Frame/Frame.csproj" />
   </Folder>
   <Folder Name="/tests/">
