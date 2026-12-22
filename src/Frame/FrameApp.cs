@@ -1,0 +1,132 @@
+namespace Frame;
+
+/// <summary>One application loop per process. Enter Run synchronously on the main thread.</summary>
+public sealed class FrameApp(IDesktopBackend backend, bool background = false)
+{
+    private readonly Dictionary<string, FrameWindow> windows = new(StringComparer.Ordinal);
+    private int entered;
+    private volatile int thread;
+    private volatile bool stopping;
+    public Features Features => backend.Features;
+    public bool CheckAccess => Environment.CurrentManagedThreadId == thread;
+    public int WindowCount { get { VerifyAccess(); return windows.Count; } }
+
+    public int Run(Action<FrameApp> start, CancellationToken cancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(start);
+        if (Interlocked.Exchange(ref entered, 1) != 0)
+            throw new InvalidOperationException("An application loop can only run once.");
+        cancellation.ThrowIfCancellationRequested();
+        CancellationTokenRegistration registration = default;
+        try
+        {
+            return backend.Run(() =>
+            {
+                thread = Environment.CurrentManagedThreadId;
+                registration = cancellation.Register(() => Post(Exit));
+                if (!cancellation.IsCancellationRequested) start(this);
+            }, background);
+        }
+        finally
+        {
+            stopping = true;
+            registration.Dispose();
+            foreach (var window in windows.Values.ToArray()) window.Detach();
+            thread = 0;
+        }
+    }
+
+    public bool Post(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        return thread != 0 && !stopping && backend.Post(() => { if (!stopping) action(); });
+    }
+
+    public FrameWindow Open(string id, WindowOptions options, Action<FrameWindow>? configure = null)
+    {
+        VerifyAccess();
+        ObjectDisposedException.ThrowIf(stopping, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        options.Validate();
+        if (windows.TryGetValue(id, out var existing))
+        {
+            existing.Focus();
+            return existing;
+        }
+        backend.Require(windows.Count == 0 ? Features.Windows : Features.Windows | Features.MultipleWindows);
+        var window = new FrameWindow(this, backend.Create(options), options, () => windows.Remove(id));
+        windows.Add(id, window);
+        try
+        {
+            configure?.Invoke(window);
+            window.Show();
+            return window;
+        }
+        catch { window.Detach(); throw; }
+    }
+
+    public void Exit()
+    {
+        VerifyAccess();
+        if (stopping) return;
+        stopping = true;
+        backend.Stop();
+    }
+
+    internal void VerifyAccess()
+    {
+        if (!CheckAccess) throw new InvalidOperationException("Use FrameApp.Post from a worker thread.");
+    }
+}
+
+public sealed partial class FrameWindow
+{
+    private readonly FrameApp app;
+    private readonly INativeWindow native;
+    private readonly Action remove;
+    private readonly WindowOptions options;
+    public bool IsClosed { get; private set; }
+    public event Action? Closed;
+    public event Action? Ready;
+
+    internal FrameWindow(FrameApp app, INativeWindow native, WindowOptions options, Action remove)
+    {
+        this.app = app;
+        this.native = native;
+        this.options = options;
+        this.remove = remove;
+        native.Closed += Detach;
+        native.Navigating += Navigate;
+        native.Loaded += Loaded;
+    }
+
+    private bool Navigate(Uri uri) => !IsClosed && uri == options.Source;
+    private void Loaded(Uri uri) { if (Navigate(uri)) Ready?.Invoke(); }
+
+    internal void Detach()
+    {
+        if (IsClosed) return;
+        IsClosed = true;
+        native.Closed -= Detach;
+        native.Navigating -= Navigate;
+        native.Loaded -= Loaded;
+        remove();
+        Closed?.Invoke();
+    }
+
+    private INativeWindow Handle
+    {
+        get
+        {
+            app.VerifyAccess();
+            ObjectDisposedException.ThrowIf(IsClosed, this);
+            return native;
+        }
+    }
+    public void Show() => Handle.Show();
+    public void Hide() => Handle.Hide();
+    public void Minimize() => Handle.Minimize();
+    public void Focus() => Handle.Focus();
+    public void Resize(int width, int height) => Handle.Resize(width, height);
+    public void Close() => Handle.Close();
+}
