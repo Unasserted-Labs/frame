@@ -98,10 +98,10 @@ public sealed partial class FrameWindow
         native.Closed += Detach;
         native.Navigating += Navigate;
         native.Loaded += Loaded;
+        native.Popup += Popup;
+        native.Message += Receive;
     }
 
-    private bool Navigate(Uri uri) => !IsClosed && uri == options.Source;
-    private void Loaded(Uri uri) { if (Navigate(uri)) Ready?.Invoke(); }
 
     internal void Detach()
     {
@@ -110,6 +110,10 @@ public sealed partial class FrameWindow
         native.Closed -= Detach;
         native.Navigating -= Navigate;
         native.Loaded -= Loaded;
+        native.Popup -= Popup;
+        native.Message -= Receive;
+        token = null;
+        commands.Clear();
         remove();
         Closed?.Invoke();
     }

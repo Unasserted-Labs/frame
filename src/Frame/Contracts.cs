@@ -18,6 +18,7 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public string? Icon { get; init; }
     public string? UserAgent { get; init; }
     public CloseBehavior OnClose { get; init; }
+    public IReadOnlyList<string> AdditionalPaths { get; init; } = [];
     public Action<Uri>? ExternalLink { get; init; }
 
     public void Validate()

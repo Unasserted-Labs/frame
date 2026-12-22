@@ -2,6 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Frame.PhotinoX/Frame.PhotinoX.csproj" />
+    <None Include="../../src/Frame/Frame.js" Link="frame.js" CopyToOutputDirectory="PreserveNewest" />
     <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

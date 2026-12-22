@@ -37,6 +37,20 @@ public class SingleInstanceTests
         Assert.NotNull(replacement);
     }
 
+    [PipeFact]
+    public void AnUnresponsiveOwnerCannotBlockAnotherLaunchIndefinitely()
+    {
+        var id = Guid.NewGuid().ToString();
+        using var release = new ManualResetEventSlim();
+        using var owner = SingleInstance.Acquire(id, () => release.Wait(TimeSpan.FromSeconds(10)));
+        try
+        {
+            Assert.Throws<TimeoutException>(() =>
+                SingleInstance.Acquire(id, () => { }, TimeSpan.FromMilliseconds(250)));
+        }
+        finally { release.Set(); }
+    }
+
     sealed class PipeFactAttribute : FactAttribute
     {
         public PipeFactAttribute()

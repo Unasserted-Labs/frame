@@ -43,8 +43,21 @@ public sealed class SingleInstance : IDisposable
 
         gate.Dispose();
         using var client = new NamedPipeClientStream(".", name, PipeDirection.In, Options);
-        client.ConnectAsync((int)Math.Ceiling(wait.TotalMilliseconds), cancellationToken).GetAwaiter().GetResult();
-        return null;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(wait);
+        try
+        {
+            client.ConnectAsync(deadline.Token).GetAwaiter().GetResult();
+            // Keep the client alive until the server has accepted and dispatched the signal.
+            // A client that closes before ConnectNamedPipe starts can lose the activation.
+            if (client.ReadAsync(new byte[1], deadline.Token).AsTask().GetAwaiter().GetResult() != 0)
+                throw new InvalidDataException("Unexpected activation data.");
+            return null;
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("The running instance did not respond in time.", ex);
+        }
     }
 
     private SingleInstance(Mutex gate, string name, Action activate)
@@ -62,8 +75,8 @@ public sealed class SingleInstance : IDisposable
                     catch (UnauthorizedAccessException) { continue; }
 
                     // A connection is the entire signal. No paths, URLs or commands are exchanged.
-                    pipe.Disconnect();
                     if (!stopping.IsCancellationRequested) activate();
+                    pipe.Disconnect();
                 }
             }
         });
