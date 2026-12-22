@@ -58,6 +58,8 @@ public interface INativeWindow
     void Resize(int width, int height);
     void Close();
     void Send(string message);
+    void SetZoom(int percent) => throw new NotSupportedException();
+    void FullScreen(bool enabled) => throw new NotSupportedException();
     string? Choose(Picker type) => throw new NotSupportedException();
 }
 

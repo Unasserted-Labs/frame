@@ -32,6 +32,12 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         finally { app.Startup -= Start; }
     }
 
+    public void Notify(string title, string message)
+    {
+        this.Require(Features.Notifications);
+        if (app.ShowNotification(title, message) <= 0) throw new InvalidOperationException("Notification was rejected.");
+    }
+
     public bool Post(Action action) => app.Dispatcher.BeginInvoke(action);
     public void Stop() => app.Shutdown(force: true);
     public INativeWindow Create(WindowOptions options) => new Window(options, name);
@@ -66,7 +72,14 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
             else view.Center();
             if (options.Icon is { } icon) view.SetIconFile(icon);
             if (options.UserAgent is { } agent) view.SetUserAgent(agent);
-            view.NavigationStarting += (_, e) => e.Cancel = Navigating?.Invoke(e.Uri) != true;
+            // The upstream binding allows navigation when a managed callback throws.
+            // Contain exceptions here so an application policy failure always denies it.
+            view.NavigationStarting += (_, e) =>
+            {
+                e.Cancel = true;
+                try { e.Cancel = Navigating?.Invoke(e.Uri) != true; }
+                catch (Exception) { e.Cancel = true; }
+            };
             view.NewWindowRequested += (_, e) => Popup?.Invoke(e.Uri);
             view.ContentLoaded += (_, e) => Loaded?.Invoke(e.Uri);
             view.WebMessageReceived += (_, e) => Message?.Invoke(e.Uri, e.Message);
@@ -90,5 +103,13 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         public void Resize(int width, int height) => view.SetSize(width, height);
         public void Close() { closing = true; view.Close(); }
         public void Send(string message) => view.SendWebMessage(message);
+        public void SetZoom(int percent) => view.SetZoom(percent);
+        public void FullScreen(bool enabled) => view.SetFullScreen(enabled);
+        public string? Choose(Picker type) => type switch
+        {
+            Picker.Folder => view.ShowOpenFolder().FirstOrDefault(),
+            Picker.File => view.ShowOpenFile().FirstOrDefault(),
+            _ => throw new ArgumentOutOfRangeException(nameof(type))
+        };
     }
 }

@@ -47,7 +47,8 @@ public sealed partial class FrameWindow
     {
         // The native popup stays suppressed. The application may hand off a separate approved URL.
         if (!IsClosed && target is { IsAbsoluteUri: true, Scheme: "https" or "http", UserInfo.Length: 0 }
-            && !target.IsLoopback) options.ExternalLink?.Invoke(target);
+            && !target.IsLoopback && options.ExternalLink is { } open)
+            app.Post(() => { if (!IsClosed) open(target); });
     }
 
     private bool Navigate(Uri target)

@@ -11,6 +11,7 @@ var code = app.Run(ui => ui.Open("main", new("FRAME", page), window =>
     window.Bind("ping", () => "Pong");
     window.Bind("verified", () =>
     {
+        if (args.Contains("--picker") && window.Choose(Picker.Folder) != null) return null;
         verified = true;
         Console.WriteLine("Local asset and round trip verified");
         if (smoke) ui.Post(window.Close);

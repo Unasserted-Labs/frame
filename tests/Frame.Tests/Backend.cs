@@ -32,6 +32,7 @@ internal sealed class Native : INativeWindow
     public event Action? Closed;
     public List<string> Sent { get; } = [];
     public bool Visible, Focused;
+    public string? Choose(Picker type) => null;
     public bool Navigate(Uri uri) => Navigating?.Invoke(uri) == true;
     public void Load(Uri uri) => Loaded?.Invoke(uri);
     public void Open(Uri uri) => Popup?.Invoke(uri);
@@ -55,7 +56,7 @@ public class ContractTests
         Assert.Throws<NotSupportedException>(() => backend.Require(Features.Dialogs));
         Assert.Throws<NotSupportedException>(() => backend.Notify("Alert", "Message"));
         var window = backend.Create(new("Demo", new("http://127.0.0.1:5000")));
-        Assert.Throws<NotSupportedException>(() => window.Choose(Picker.Folder));
+        Assert.Null(window.Choose(Picker.Folder));
     }
 
     [Theory]

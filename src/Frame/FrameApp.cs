@@ -65,6 +65,13 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
         catch { window.Detach(); throw; }
     }
 
+    public void Notify(string title, string message)
+    {
+        VerifyAccess();
+        backend.Require(Features.Notifications);
+        backend.Notify(title, message);
+    }
+
     public void Exit()
     {
         VerifyAccess();
