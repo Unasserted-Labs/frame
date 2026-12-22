@@ -15,6 +15,7 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public int MinWidth { get; init; } = 320;
     public int MinHeight { get; init; } = 240;
     public (int X, int Y)? Position { get; init; }
+    public bool Borderless { get; init; }
     public string? Icon { get; init; }
     public string? UserAgent { get; init; }
     public CloseBehavior OnClose { get; init; }

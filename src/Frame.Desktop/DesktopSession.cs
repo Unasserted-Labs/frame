@@ -6,6 +6,7 @@ namespace Frame;
 public sealed class DesktopSession : IDisposable
 {
     public const int QuitRequested = 42;
+    public Func<string>? CompactLaunch { get; set; }
     private readonly string id;
     private readonly Dictionary<string, Process> windows = [];
     private readonly HashSet<Process> focusing = [];
@@ -56,7 +57,7 @@ public sealed class DesktopSession : IDisposable
             if (quit != null) throw new InvalidOperationException("Session already started.");
             quit = stop;
             open = () => Open("main", launch);
-            List<TrayMenuItem> items = [new("Open " + title, open), .. commands ?? []];
+            List<TrayMenuItem> items = [new("Open " + title, open) { OnPrimaryClick = () => Open("main", CompactLaunch ?? launch) }, .. commands ?? []];
             if (OperatingSystem.IsWindows() && windowsLauncher != null && File.Exists(windowsLauncher))
                 items.Add(WindowsStartup.Toggle(id, windowsLauncher));
             items.Add(new("Quit " + title, stop));

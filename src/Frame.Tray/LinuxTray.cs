@@ -55,7 +55,7 @@ internal sealed class LinuxTray(string title, TrayMenuItem[] items, string iconN
             icon = gtk_status_icon_new_from_icon_name(iconName);
             menu = g_object_ref_sink(gtk_menu_new());
             gtk_status_icon_set_tooltip_text(icon, Title);
-            Connect(icon, "activate", (Handler)((_, _) => Invoke(0)));
+            Connect(icon, "activate", (Handler)((_, _) => Invoke(0, primary: true)));
             Connect(icon, "notify::embedded", (NotifyHandler)((_, _, _) => Visible = gtk_status_icon_is_embedded(icon) != 0));
             for (int i = 0; i < Items.Length; i++)
             {

@@ -72,6 +72,7 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         {
             options.Validate();
             view = new PhotinoWindow().SetLogVerbosity(0)
+                .SetChromeless(options.Borderless)
                 .SetUseOsDefaultSize(false).SetSize(options.Width, options.Height)
                 .SetMinSize(options.MinWidth, options.MinHeight).SetTitle(options.Title)
                 .SetGrantBrowserPermissions(false).SetFileSystemAccessEnabled(false)
@@ -88,6 +89,7 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
             if (OperatingSystem.IsWindows())
                 view.SetUserDataFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     name, "WebView2"));
+            reposition = options.Position != null;
             if (options.Position is { } p)
                 view.SetUseOsDefaultLocation(false).SetLocation(new(p.X, p.Y));
             else view.Center();
@@ -122,7 +124,12 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         public void Hide() => view.Hide();
         public void Minimize() => view.Minimize();
         public void Focus() => view.BringToFront();
-        public void Resize(int width, int height) => view.SetSize(width, height);
+        private readonly bool reposition;
+        public void Resize(int width, int height)
+        {
+            view.SetSize(width, height);
+            if (reposition) view.Center();
+        }
         public void Close() { closing = true; view.Close(); }
         public void Send(string message) => view.SendWebMessage(message);
         public void SetZoom(int percent) => view.SetZoom(percent);

@@ -112,7 +112,7 @@ internal sealed class WindowsTray(string title, TrayMenuItem[] items, byte[]? ic
             switch ((int)l & 0xffff)
             {
                 case 0x405: Invoke(notificationItem); break; // NIN_BALLOONUSERCLICK
-                case 0x202: Invoke(0); break; // WM_LBUTTONUP
+                case 0x202: Invoke(0, primary: true); break; // WM_LBUTTONUP
                 case 0x205: ShowMenu(h); break; // WM_RBUTTONUP
             }
             return 0;

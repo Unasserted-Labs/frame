@@ -3,6 +3,12 @@ namespace Frame.Tests;
 public class DesktopPolicy
 {
     [Fact]
+    public void PanelStaysOnActivatingDisplay()
+    {
+        Assert.Equal((-400, 480), TrayPlacement.Clamp(0, 1080, -1920, 0, 0, 1040, 400, 560));
+        Assert.Equal((0, 20), TrayPlacement.Clamp(5, 5, 0, 20, 300, 400, 400, 560));
+    }
+    [Fact]
     public void LogIsBoundedAndDoesNotAcceptPaths()
     {
         Assert.Throws<ArgumentException>(() => DesktopLog.Write("../x", DesktopEvent.Started));

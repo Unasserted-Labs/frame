@@ -5,6 +5,7 @@ namespace Frame;
 
 public sealed record TrayMenuItem(string Label, Action Invoke)
 {
+    public Action? OnPrimaryClick { get; init; }
     public Func<bool>? IsChecked { get; init; }
 }
 
@@ -68,11 +69,11 @@ public abstract class FrameTray : IDisposable
             throw new ArgumentException("Use a single-line label of at most 127 characters.");
     }
 
-    private protected void Invoke(int index)
+    private protected void Invoke(int index, bool primary = false)
     {
         if (Disposed || (uint)index >= Items.Length) return;
         // Exceptions may not cross native callback boundaries.
-        try { Items[index].Invoke(); }
+        try { if (primary && Items[index].OnPrimaryClick is { } click) click(); else Items[index].Invoke(); }
         catch (Exception ex) { Trace.TraceError("Tray command failed ({0}).", ex.GetType().Name); }
     }
 

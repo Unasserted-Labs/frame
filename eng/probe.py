@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run([sys.executable, root / "eng/pack.py", feed, "--probe"], check=True)
     project, dll, launch = sys.argv[1:]
     subprocess.run(["dotnet", "publish", project, "-m:1", "-c", "Release", "-o", output,
-                    "-p:PublishSingleFile=false", "-p:FrameVersion=0.1.0-dev.5-probe",
+                    "-p:PublishSingleFile=false", "-p:FrameVersion=0.1.0-dev.6-probe",
                     ], check=True)
     deps = (output / (dll + ".deps.json")).read_text()
     if "photino" in deps.lower() or any("photino" in p.name.lower() for p in output.rglob("*")):
