@@ -27,7 +27,7 @@ Copy index.html to the output. Call Run on the process main thread. The last win
 
 ## Development feed
 
-Run `python eng/pack.py` at the pinned source revision. This creates four local NuGet packages in artifacts/feed at version `0.1.0-dev.2`. Add that directory as a package source for the project. Use the [standalone test project](tests/PackageConsumer) for exact package references. The core includes the provider contracts. The PhotinoX package supplies SystemWebView. Add AspNetCore for owned hosting, or Tray for a standalone menu. The tray does not need a WebView.
+Run `python eng/pack.py` at the pinned source revision. This creates four local NuGet packages in artifacts/feed at version `0.1.0-dev.3`. Add that directory as a package source for the project. Use the [standalone test project](tests/PackageConsumer) for exact package references. The core includes the provider contracts. The PhotinoX package supplies SystemWebView. Add AspNetCore for owned hosting, or Tray for a standalone menu. The tray does not need a WebView.
 
 Run `python eng/verify-package.py` from a desktop session to check the local feed using a temporary clean project and empty NuGet cache. On a headless Linux runner use xvfb-run -a. No publishing or global source registration is required. This review build has no adopted project license. PhotinoX and PhotinoX.Native are Apache-2.0 dependencies by ivanvoyager and TryPhotino, distributed via NuGet. Respect their license and that of the bundled WebView2 loader when redistributing applications.
 

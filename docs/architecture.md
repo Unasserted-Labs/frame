@@ -6,7 +6,7 @@ Enter FrameApp.Run from the original process thread. The Windows binding can cre
 
 Opening an existing ID focuses it. Closing normally destroys native content, unregisters the ID and invalidates the bridge. Hide keeps both the document and its memory. Use hide-on-close only with a way back to the window. Background mode leaves the loop running until explicit exit or cancellation. Explicit exit forces native shutdown even with hidden windows. For an idle service with no windows, a Generic Host can own its own lifetime without entering a GUI loop at all.
 
-SingleInstance.Acquire scopes an election mutex and an activation pipe to a user. Only the existence of a connection triggers activation. No secondary instance can forward arguments into an existing process. Dispose the lease after the UI loop returns. The handler should queue a focus operation and return quickly. A hung instance produces a timeout.
+SingleInstance.Acquire scopes an election mutex and an activation pipe to a user. A fixed one-byte request and reply keep the connection open through the Windows owner check. No secondary instance can forward arguments into an existing process. Dispose the lease after the UI loop returns. The handler should queue a focus operation and return quickly. A hung instance produces a timeout.
 
 ## Documents and authority
 

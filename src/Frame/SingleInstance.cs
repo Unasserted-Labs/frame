@@ -42,16 +42,18 @@ public sealed class SingleInstance : IDisposable
         }
 
         gate.Dispose();
-        using var client = new NamedPipeClientStream(".", name, PipeDirection.In, Options);
+        using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, Options);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(wait);
         try
         {
             client.ConnectAsync(deadline.Token).GetAwaiter().GetResult();
-            // Keep the client alive until the server has accepted and dispatched the signal.
-            // A client that closes before ConnectNamedPipe starts can lose the activation.
-            if (client.ReadAsync(new byte[1], deadline.Token).AsTask().GetAwaiter().GetResult() != 0)
-                throw new InvalidDataException("Unexpected activation data.");
+            // On Windows, CurrentUserOnly checks the remote ACL during ConnectAsync.
+            // The server must not disconnect before the client completes that check.
+            client.WriteAsync(new byte[] { 1 }, deadline.Token).AsTask().GetAwaiter().GetResult();
+            var ack = new byte[1];
+            client.ReadExactlyAsync(ack, deadline.Token).AsTask().GetAwaiter().GetResult();
+            if (ack[0] != 1) throw new InvalidDataException("Unexpected activation acknowledgment.");
             return null;
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -63,7 +65,7 @@ public sealed class SingleInstance : IDisposable
     private SingleInstance(Mutex gate, string name, Action activate)
     {
         this.gate = gate;
-        var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, Options);
+        var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, Options);
         listener = Task.Run(async () =>
         {
             using (pipe)
@@ -74,9 +76,22 @@ public sealed class SingleInstance : IDisposable
                     catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
                     catch (UnauthorizedAccessException) { continue; }
 
-                    // A connection is the entire signal. No paths, URLs or commands are exchanged.
-                    if (!stopping.IsCancellationRequested) activate();
-                    pipe.Disconnect();
+                    // One fixed signal and acknowledgment, no paths, URLs or command strings.
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(3));
+                    try
+                    {
+                        var signal = new byte[1];
+                        await pipe.ReadExactlyAsync(signal, deadline.Token).ConfigureAwait(false);
+                        if (signal[0] != 1 || stopping.IsCancellationRequested) continue;
+                        activate();
+                        await pipe.WriteAsync(signal, deadline.Token).ConfigureAwait(false);
+                        // Disconnect discards unread bytes on Windows. Wait for the client to close.
+                        await pipe.ReadAsync(signal, deadline.Token).ConfigureAwait(false);
+                    }
+                    catch (IOException) { } // The peer may exit during the exchange.
+                    catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+                    finally { pipe.Disconnect(); }
                 }
             }
         });
