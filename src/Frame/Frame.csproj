@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Desktop lifetime, window contracts and local document policy for .NET.</Description>
+  </PropertyGroup>
+</Project>
