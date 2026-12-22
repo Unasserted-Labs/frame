@@ -49,14 +49,17 @@ public sealed partial class FrameWindow
     private void Popup(Uri target)
     {
         // The native popup stays suppressed. The application may hand off a separate approved URL.
-        if (!IsClosed && target is { IsAbsoluteUri: true, Scheme: "https" or "http", UserInfo.Length: 0 }
+        if (document != null && pending == null && !IsClosed && target is { IsAbsoluteUri: true, Scheme: "https" or "http", UserInfo.Length: 0 }
             && !target.IsLoopback && options.ExternalLink is { } open)
-            app.Post(() => { if (!IsClosed) open(target); });
+        {
+            var active = navigation;
+            app.Post(() => { if (!IsClosed && document != null && active == navigation) open(target); });
+        }
     }
 
     private bool Navigate(Uri target)
     {
-        if (!Allowed(target)) { pending = null; Popup(target); return false; }
+        if (!Allowed(target)) { pending = null; return false; }
         navigation++;
         // Uri equality ignores the fragment. This is the same document even when several
         // anchors are followed between messages.
@@ -71,6 +74,7 @@ public sealed partial class FrameWindow
 
     private void Loading(Uri target)
     {
+        navigation++;
         // The old document has gone, even if the replacement fails to finish.
         document = pending = null;
         token = null;

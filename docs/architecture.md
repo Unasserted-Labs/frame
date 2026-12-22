@@ -19,3 +19,14 @@ The host must exclusively own its HTTP endpoint before creating a window. Serve 
 ## Native services
 
 Dialog cancellation returns null. Unsupported providers throw NotSupportedException. OS notification acceptance does not establish delivery. Desktop policies, permissions and focus modes can prevent display. The optional tray assembly has its own platform event loop and uses OS facilities independently of the browser provider. On GTK keep the tray and the WebView in separate processes. An XEmbed tray icon needs a compatible desktop shell. A bare display is insufficient.
+
+## Provider constraints observed during integration
+
+* The Linux binding reports the top URI for messages originating in a subframe. A provider that can identify the exact sending frame would reduce the burden on the application. Keep child frames out of privileged pages even with such a provider.
+* A canceled WebKit redirect can finish the original document. A fragment can change without a new document. Rotate the challenge only after a committed load. Denied navigations never invoke an external link handler. Only suppressed popup events from an active document can request that handoff. A popup event alone cannot establish user intent. Use a narrow destination policy.
+* The GTK binding sets permissive file-origin and data navigation options separately from its general file access flag. The adapter overrides those WebKit properties. Use only trusted local assets. Serve applications that display external content from an owned loopback listener with a restrictive policy.
+* Upstream can catch exceptions in native callbacks. A failed WebView attachment records an error and requests shutdown. Run throws after the loop returns, so the owner can unwind services and report failure. The runtime probe covers missing dependencies earlier in startup.
+* A hidden or closed WebView can leave toolkit and networking resources in the process. The background sample measures that retained cost. A host that frequently needs all renderer memory back can use a short-lived child. The operating system still owns WebView startup and data stores.
+* Keep system menus and notifications separate from an XEmbed tray, Windows notification icon or the macOS status item. Availability depends on the session. Hotkeys, overlays, custom chrome and transparency are outside this version.
+
+A new provider is justified if a repeatable workload shows a binding-specific cost, a security requirement cannot be met upstream, or a required native feature has no usable extension point. Measure the same system WebView and compare the lifecycle, navigation and resource tests before committing to platform-specific maintenance. The current results alone do not justify three independent implementations.

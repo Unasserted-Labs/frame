@@ -55,10 +55,35 @@ public class DocumentTests
             native.Load(Page);
             native.Receive(Page, Request(native));
             Assert.Single(native.Sent);
+            native.Load(Page);
             native.Open(new("javascript:alert(1)"));
             native.Open(new("https://example.org/"));
             Assert.Single(external);
             Assert.Single(backend.Windows);
+        });
+    }
+
+    [Fact]
+    public void RedirectsAndPopupsWithoutAnActiveDocumentNeverLaunchTheBrowser()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var external = new List<Uri>();
+            ui.Open("a", new("Demo", Page) { ExternalLink = external.Add });
+            var native = Assert.Single(backend.Windows);
+            var remote = new Uri("https://example.org/");
+            native.Open(remote);
+            native.Load(Page);
+            Assert.False(native.Navigate(remote));
+            Assert.True(native.Navigate(Page));
+            native.Open(remote);
+            native.Commit(Page);
+            native.Open(remote);
+            Assert.Empty(external);
+            native.Finish(Page);
+            native.Open(remote);
+            Assert.Equal(remote, Assert.Single(external));
         });
     }
 

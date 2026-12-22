@@ -6,6 +6,8 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
 {
     private readonly PhotinoApplication app = PhotinoApplication.Current;
 
+    private Exception? attachFailure;
+
     public Features Features => Features.Windows | Features.MultipleWindows | Features.DocumentMessages |
         Features.Dialogs | (notifications ? Features.Notifications : Features.None);
 
@@ -28,7 +30,12 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         app.ShutdownMode = background ? PhotinoShutdownMode.OnExplicitShutdown : PhotinoShutdownMode.OnLastWindowClose;
         void Start(object? sender, EventArgs args) => started();
         app.Startup += Start;
-        try { return app.Run(); }
+        try
+        {
+            var result = app.Run();
+            if (attachFailure != null) throw attachFailure;
+            return result;
+        }
         finally { app.Startup -= Start; }
     }
 
@@ -40,7 +47,15 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
 
     public bool Post(Action action) => app.Dispatcher.BeginInvoke(action);
     public void Stop() => app.Shutdown(force: true);
-    public INativeWindow Create(WindowOptions options) => new Window(options, name);
+    public INativeWindow Create(WindowOptions options) => new Window(options, name, AttachFailed);
+
+    private void AttachFailed(Exception failure)
+    {
+        // A native callback may catch and trace handler exceptions. Leave the
+        // callback first, then unwind the owning loop and its hosted services.
+        if (Interlocked.CompareExchange(ref attachFailure, failure, null) == null && !Post(Stop))
+            Stop();
+    }
 
     private sealed class Window : INativeWindow
     {
@@ -53,7 +68,7 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         public event Action<Uri, string>? Message;
         public event Action? Closed;
 
-        internal Window(WindowOptions options, string name)
+        internal Window(WindowOptions options, string name, Action<Exception> failed)
         {
             options.Validate();
             view = new PhotinoWindow().SetLogVerbosity(0)
@@ -65,6 +80,11 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
                 .SetContextMenuEnabled(false).SetDevToolsEnabled(false)
                 .SetBrowserAcceleratorKeysEnabled(false).SetGeneralAutofillEnabled(false)
                 .SetPasswordAutosaveEnabled(false).SetIgnoreCertificateErrorsEnabled(false);
+            if (OperatingSystem.IsLinux())
+                view.SetBrowserControlInitParameters("""
+                    {"allow-universal-access-from-file-urls":false,"allow-top-navigation-to-data-urls":false,
+                     "javascript-can-open-windows-automatically":false,"enable-webrtc":false}
+                    """);
             if (OperatingSystem.IsWindows())
                 view.SetUserDataFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     name, "WebView2"));
@@ -85,7 +105,7 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
             view.ContentLoading += (_, e) => Loading?.Invoke(e.Uri);
             view.ContentLoaded += (_, e) => Loaded?.Invoke(e.Uri);
             view.WebMessageReceived += (_, e) => Message?.Invoke(e.Uri, e.Message);
-            view.WebViewAttachFailed += (_, e) => throw new InvalidOperationException($"WebView attach failed ({e.ErrorCode}).");
+            view.WebViewAttachFailed += (_, e) => failed(new InvalidOperationException($"WebView attach failed ({e.ErrorCode})."));
             view.Closing += (_, e) =>
             {
                 if (!closing && options.OnClose == CloseBehavior.Hide)
