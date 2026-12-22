@@ -47,6 +47,8 @@ public interface IDesktopBackend
 public interface INativeWindow
 {
     event Func<Uri, bool>? Navigating;
+    // A top-level document committed. A cancelled redirect can finish without a commit.
+    event Action<Uri>? Loading;
     event Action<Uri>? Loaded;
     event Action<Uri>? Popup;
     event Action<Uri, string>? Message;

@@ -46,3 +46,27 @@ jobs:
           sudo apt-get install -y python3-xlib
           xvfb-run -a /usr/bin/python3 tests/native/tray.py
           xvfb-run -a dotnet run -c Release --no-build --project samples/Tray -- --smoke
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the React sample
+        run: |
+          npm --prefix samples/React ci --no-audit
+          npm --prefix samples/React run build
+          dotnet build samples/React -c Release
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet run -c Release --no-build --project samples/React -- --smoke
+      - if: runner.os == 'Windows'
+        run: dotnet run -c Release --no-build --project samples/React -- --smoke
+      - name: Measure startup, interop and resource release
+        if: runner.os == 'Linux'
+        run: |
+          dotnet publish samples/Background -c Release -r linux-x64 --self-contained false -o artifacts/runtime
+          xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background | tee artifacts/runtime.ndjson
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: frame-runtime-linux-x64
+          path: artifacts/runtime.ndjson
+          if-no-files-found: error

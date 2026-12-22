@@ -47,6 +47,7 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
         private readonly PhotinoWindow view;
         private bool closing;
         public event Func<Uri, bool>? Navigating;
+        public event Action<Uri>? Loading;
         public event Action<Uri>? Loaded;
         public event Action<Uri>? Popup;
         public event Action<Uri, string>? Message;
@@ -81,6 +82,7 @@ public sealed class SystemWebView(string name, bool notifications = false) : IDe
                 catch (Exception) { e.Cancel = true; }
             };
             view.NewWindowRequested += (_, e) => Popup?.Invoke(e.Uri);
+            view.ContentLoading += (_, e) => Loading?.Invoke(e.Uri);
             view.ContentLoaded += (_, e) => Loaded?.Invoke(e.Uri);
             view.WebMessageReceived += (_, e) => Message?.Invoke(e.Uri, e.Message);
             view.WebViewAttachFailed += (_, e) => throw new InvalidOperationException($"WebView attach failed ({e.ErrorCode}).");

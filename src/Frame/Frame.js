@@ -25,10 +25,13 @@
           pending = undefined;
           resolve(value);
         }
-        pending = { id: ++id, finish };
+        pending = { id: ++id, finish, href: location.href };
         channel.sendMessage(JSON.stringify({v: 1, id, token, command}));
       });
     }
+  });
+  addEventListener('hashchange', () => {
+    if (pending && pending.href !== location.href) pending.finish(null);
   });
   addEventListener('pagehide', () => { token = undefined; pending?.finish(null); });
 })();

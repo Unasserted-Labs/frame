@@ -26,6 +26,7 @@ internal sealed class Backend : IDesktopBackend
 internal sealed class Native : INativeWindow
 {
     public event Func<Uri, bool>? Navigating;
+    public event Action<Uri>? Loading;
     public event Action<Uri>? Loaded;
     public event Action<Uri>? Popup;
     public event Action<Uri, string>? Message;
@@ -34,7 +35,9 @@ internal sealed class Native : INativeWindow
     public bool Visible, Focused;
     public string? Choose(Picker type) => null;
     public bool Navigate(Uri uri) => Navigating?.Invoke(uri) == true;
-    public void Load(Uri uri) => Loaded?.Invoke(uri);
+    public void Commit(Uri uri) => Loading?.Invoke(uri);
+    public void Finish(Uri uri) => Loaded?.Invoke(uri);
+    public void Load(Uri uri) { Commit(uri); Finish(uri); }
     public void Open(Uri uri) => Popup?.Invoke(uri);
     public void Receive(Uri uri, string text) => Message?.Invoke(uri, text);
     public void Show() => Visible = true;

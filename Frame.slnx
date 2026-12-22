@@ -1,7 +1,9 @@
 <Solution>
   <Folder Name="/samples/">
+    <Project Path="samples/Background/Background.csproj" />
     <Project Path="samples/Minimal/Minimal.csproj" />
     <Project Path="samples/Multiple/Multiple.csproj" />
+    <Project Path="samples/React/React.csproj" />
     <Project Path="samples/Tray/Tray.csproj" />
   </Folder>
   <Folder Name="/src/">

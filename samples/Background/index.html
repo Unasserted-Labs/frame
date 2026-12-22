@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FRAME background workload</title>
+<style>body{font:1.4em system-ui;background:#172036;color:white;margin:3em}</style>
+<h1>Window ready</h1><output>Checking native messages…</output>
+<script src="frame.js"></script>
+<script>
+addEventListener("frame-ready", async () => {
+  if (await frameDesktop.call("interactive") !== "start") return;
+  const samples = [];
+  for (let i = 0; i < 101; i++) {
+    const start = performance.now();
+    if (await frameDesktop.call("ping") !== "pong") throw new Error("Bad reply");
+    samples.push(performance.now() - start);
+  }
+  document.querySelector("output").textContent = "101 replies verified";
+  // Keep benchmark data out of the privileged command surface. Time the full round trip
+  // between successive requests in the native process, including JS promise scheduling.
+  await frameDesktop.call("complete");
+}, {once:true});
+</script>

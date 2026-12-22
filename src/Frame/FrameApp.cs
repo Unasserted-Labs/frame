@@ -104,6 +104,7 @@ public sealed partial class FrameWindow
         this.remove = remove;
         native.Closed += Detach;
         native.Navigating += Navigate;
+        native.Loading += Loading;
         native.Loaded += Loaded;
         native.Popup += Popup;
         native.Message += Receive;
@@ -116,6 +117,7 @@ public sealed partial class FrameWindow
         IsClosed = true;
         native.Closed -= Detach;
         native.Navigating -= Navigate;
+        native.Loading -= Loading;
         native.Loaded -= Loaded;
         native.Popup -= Popup;
         native.Message -= Receive;
