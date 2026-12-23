@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>FRAME</title>
+<style>body{background:#132524;color:#d7fce6;font:1.3em system-ui;margin:12vw}small{color:#7dd8b5}</style>
+<small>FRAME / LOCAL DOCUMENT</small>
+<h1>Hello from your WebView.</h1>
+<p>This page lives beside the executable.</p>
+<script src="frame.js"></script>
+<output></output>
+<script>
+addEventListener('frame-ready', async () => {
+  const reply = await frameDesktop.call("ping");
+  document.querySelector("output").textContent = reply;
+  if (reply === "Pong") await frameDesktop.call("verified");
+});
+</script>

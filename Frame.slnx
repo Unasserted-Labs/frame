@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/Background/Background.csproj" />
+    <Project Path="samples/Minimal/Minimal.csproj" />
+    <Project Path="samples/Multiple/Multiple.csproj" />
+    <Project Path="samples/React/React.csproj" />
+    <Project Path="samples/Tray/Tray.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
+    <Project Path="src/Frame.Desktop/Frame.Desktop.csproj" />
+    <Project Path="src/Frame.PhotinoX/Frame.PhotinoX.csproj" />
+    <Project Path="src/Frame.Tray/Frame.Tray.csproj" />
+    <Project Path="src/Frame/Frame.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Frame.Tests/Frame.Tests.csproj" />
+  </Folder>
+</Solution>

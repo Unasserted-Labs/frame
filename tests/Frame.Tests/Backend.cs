@@ -1,0 +1,72 @@
+namespace Frame.Tests;
+
+internal sealed class Backend : IDesktopBackend
+{
+    public Features Features { get; set; } = Features.Windows | Features.MultipleWindows | Features.DocumentMessages;
+    public List<Native> Windows { get; } = [];
+    public int Stops;
+    public bool Running;
+    public int Run(Action started, bool background)
+    {
+        Running = true;
+        try { started(); return 0; }
+        finally { Running = false; }
+    }
+    public void Stop() => Stops++;
+    public bool Post(Action action) { if (Running) action(); return Running; }
+    public INativeWindow Create(WindowOptions options)
+    {
+        options.Validate();
+        var window = new Native();
+        Windows.Add(window);
+        return window;
+    }
+}
+
+internal sealed class Native : INativeWindow
+{
+    public event Func<Uri, bool>? Navigating;
+    public event Action<Uri>? Loading;
+    public event Action<Uri>? Loaded;
+    public event Action<Uri>? Popup;
+    public event Action<Uri, string>? Message;
+    public event Action? Closed;
+    public List<string> Sent { get; } = [];
+    public bool Visible, Focused;
+    public string? Choose(Picker type) => null;
+    public bool Navigate(Uri uri) => Navigating?.Invoke(uri) == true;
+    public void Commit(Uri uri) => Loading?.Invoke(uri);
+    public void Finish(Uri uri) => Loaded?.Invoke(uri);
+    public void Load(Uri uri) { Commit(uri); Finish(uri); }
+    public void Open(Uri uri) => Popup?.Invoke(uri);
+    public void Receive(Uri uri, string text) => Message?.Invoke(uri, text);
+    public void Show() => Visible = true;
+    public void Hide() => Visible = false;
+    public void Minimize() => Hide();
+    public void Focus() => Focused = Visible = true;
+    public void Resize(int width, int height) { }
+    public void Close() { Hide(); Closed?.Invoke(); }
+    public void Send(string message) => Sent.Add(message);
+}
+
+public class ContractTests
+{
+    [Fact]
+    public void UnsupportedFeaturesFailExplicitly()
+    {
+        IDesktopBackend backend = new Backend();
+        backend.Require(Features.Windows);
+        Assert.Throws<NotSupportedException>(() => backend.Require(Features.Dialogs));
+        Assert.Throws<NotSupportedException>(() => backend.Notify("Alert", "Message"));
+        var window = backend.Create(new("Demo", new("http://127.0.0.1:5000")));
+        Assert.Null(window.Choose(Picker.Folder));
+    }
+
+    [Theory]
+    [InlineData("https://example.org")]
+    [InlineData("http://name@127.0.0.1")]
+    [InlineData("file://remote/index.html")]
+    [InlineData("javascript:alert(1)")]
+    public void LocalDocumentsOnly(string source) =>
+        Assert.Throws<ArgumentException>(() => new WindowOptions("Demo", new(source)).Validate());
+}

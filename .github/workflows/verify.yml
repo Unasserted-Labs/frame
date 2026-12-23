@@ -1,0 +1,103 @@
+name: Verify FRAME
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore
+      - run: dotnet build -c Release --no-restore
+      - run: dotnet test -c Release --no-build
+      - name: Install system WebView
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 xvfb xauth openbox xdotool x11-utils
+      - name: Native window lifetime on Linux
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a dotnet run -c Release --no-build --project samples/Minimal -- --smoke
+          xvfb-run -a dotnet run -c Release --no-build --project samples/Multiple
+      - name: Native window lifetime on Windows
+        if: runner.os == 'Windows'
+        run: |
+          dotnet run -c Release --no-build --project samples/Minimal -- --smoke
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run -c Release --no-build --project samples/Multiple
+      - name: Cancel the native folder picker
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash -c 'openbox & sleep 1; bash tests/native/picker.sh'
+      - name: Test native tray actions and disposal
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y python3-xlib
+          xvfb-run -a /usr/bin/python3 tests/native/tray.py
+          xvfb-run -a dotnet run -c Release --no-build --project samples/Tray -- --smoke
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the React sample
+        run: |
+          npm --prefix samples/React ci --no-audit
+          npm --prefix samples/React run build
+          dotnet build samples/React -c Release
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet run -c Release --no-build --project samples/React -- --smoke
+      - if: runner.os == 'Windows'
+        run: dotnet run -c Release --no-build --project samples/React -- --smoke
+      - name: Measure startup, interop and resource release
+        if: runner.os == 'Linux'
+        run: |
+          dotnet publish samples/Background -c Release -r linux-x64 --self-contained false -o artifacts/runtime
+          xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background | tee artifacts/runtime.ndjson
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: frame-runtime-linux-x64
+          path: artifacts/runtime.ndjson
+          if-no-files-found: error
+      - run: python eng/pack.py
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python eng/verify-package.py
+      - if: runner.os == 'Windows'
+        run: python eng/verify-package.py
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: frame-development-feed
+          path: artifacts/feed/*.nupkg
+          if-no-files-found: error
+
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 8fc8639f93c37062a7d8479ab46911e75375717f
+          path: artifacts/previous
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate existing package APIs against dev.4
+        run: |
+          python artifacts/previous/eng/pack.py artifacts/baseline
+          for project in Frame Frame.Tray Frame.AspNetCore Frame.PhotinoX; do
+            dotnet pack "src/$project" -c Release -p:EnablePackageValidation=true \
+              -p:PackageValidationBaselineVersion=0.1.0-dev.4 \
+              -p:RestoreAdditionalProjectSources="$PWD/artifacts/baseline"
+          done

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>FRAME backend for the operating system WebView via PhotinoX.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Frame/Frame.csproj" />
+    <PackageReference Include="PhotinoX" Version="[5.7.0]" />
+    <PackageReference Include="PhotinoX.Native" Version="[5.7.0]" />
+  </ItemGroup>
+</Project>

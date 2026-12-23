@@ -1,0 +1,7 @@
+bin/
+obj/
+node_modules/
+dist/
+artifacts/
+*.user
+__pycache__/
