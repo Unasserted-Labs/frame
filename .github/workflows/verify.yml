@@ -10,10 +10,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26]
+        # Exercise both supported Apple Silicon images across PR and main builds.
+        os: [ubuntu-latest, windows-latest, "${{ github.event_name == 'pull_request' && 'macos-15' || 'macos-26' }}"]
     runs-on: ${{ matrix.os }}
-    # Queued Mac jobs can exhaust the normal 15-minute limit before acquiring a runner.
-    timeout-minutes: ${{ matrix.os == 'macos-26' && 30 || 15 }}
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 30 || 15 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -74,6 +74,7 @@ jobs:
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --session
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --shutdown
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --shutdown-errors
       - name: Isolate WebView2 renderer exits and profile creation failures
         if: runner.os == 'Windows'
         run: |
@@ -208,11 +209,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26]
+        # Exercise both supported Apple Silicon images across PR and main builds.
+        os: [ubuntu-latest, windows-latest, "${{ github.event_name == 'pull_request' && 'macos-15' || 'macos-26' }}"]
         first: [baseline, candidate]
     runs-on: ${{ matrix.os }}
-    # Queued Mac jobs can exhaust the normal 15-minute limit before acquiring a runner.
-    timeout-minutes: ${{ matrix.os == 'macos-26' && 30 || 15 }}
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 30 || 15 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

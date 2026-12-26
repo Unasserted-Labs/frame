@@ -67,6 +67,23 @@ public sealed class ShutdownTests
     }
 
     [Fact]
+    public void FailedWindowConfigurationRetainsBothTheCauseAndCleanupFailure()
+    {
+        var app = new FrameApp(new Backend());
+        var configure = new InvalidOperationException("Configure");
+        var closed = new IOException("Closed");
+        var error = Assert.Throws<AggregateException>(() => app.Run(ui =>
+        {
+            ui.Open("main", new("Monitor", new("http://127.0.0.1:5001/")), window =>
+            {
+                window.Closed += () => throw closed;
+                throw configure;
+            });
+        }));
+        Assert.Equal(new Exception[] { configure, closed }, error.InnerExceptions);
+    }
+
+    [Fact]
     public void StartupAndWindowFailuresSurviveFailedShutdown()
     {
         var startup = new ApplicationException("Startup");

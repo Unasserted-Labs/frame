@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 
 namespace Frame;
@@ -11,7 +10,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
     private readonly NativeDispatcher dispatcher = new(() => Host.Wake() != 0);
     private ulong nextId;
     private Action? startup;
-    private ExceptionDispatchInfo? failure;
+    private readonly LifetimeErrors errors = new();
     private bool background, stopping;
     private bool userQuit;
     internal int QuitExitCode { get; set; }
@@ -33,17 +32,13 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
             this.background = background;
             if (OperatingSystem.IsWindows() && Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
             {
-                var thread = new Thread(() =>
-                {
-                    try { Pump(); }
-                    catch (Exception error) { failure ??= ExceptionDispatchInfo.Capture(error); }
-                }) { Name = "FRAME UI" };
+                var thread = new Thread(() => errors.Attempt(Pump)) { Name = "FRAME UI" };
                 thread.SetApartmentState(ApartmentState.STA);
                 thread.Start();
                 thread.Join();
             }
-            else Pump();
-            failure?.Throw();
+            else errors.Attempt(Pump);
+            errors.ThrowIfAny();
             return userQuit ? QuitExitCode : 0;
         }
         finally { Volatile.Write(ref active, 0); }
@@ -55,7 +50,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         try
         {
             if (Host.Run(GCHandle.ToIntPtr(handle), &Callback, name, notifications ? 1 : 0) == 0)
-                failure ??= ExceptionDispatchInfo.Capture(new PlatformNotSupportedException(
+                errors.Record(new PlatformNotSupportedException(
                     "FRAME could not start the desktop loop. Check the installed runtime and graphical session."));
         }
         catch (DllNotFoundException error)
@@ -103,7 +98,9 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         try { return self.OnEvent(id, kind, uri, data); }
         catch (Exception error)
         {
-            self.failure ??= ExceptionDispatchInfo.Capture(error);
+            // Stop can synchronously produce more Closed callbacks. Keep their errors
+            // on the UI thread and rethrow only once the native loop has returned.
+            self.errors.Record(error);
             self.Stop();
             return 0;
         }

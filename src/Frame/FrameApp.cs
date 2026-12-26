@@ -103,7 +103,12 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
             window.Start();
             return window;
         }
-        catch { window.Detach(); throw; }
+        catch (Exception openError)
+        {
+            try { window.Detach(); }
+            catch (Exception closeError) { throw new AggregateException(openError, closeError); }
+            throw;
+        }
     }
 
     /// <summary>

@@ -5,6 +5,9 @@ using Frame;
 if (args.Contains("--shutdown"))
     return ShutdownProbe.Run();
 
+if (args.Contains("--shutdown-errors"))
+    return ShutdownProbe.CheckFailures();
+
 if (args.Contains("--session") || args.Contains("--window"))
     return SessionProbe.Run(args);
 

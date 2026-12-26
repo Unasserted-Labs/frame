@@ -4,6 +4,38 @@ using Frame;
 
 internal static class ShutdownProbe
 {
+    // Native callbacks can destroy both windows before managed teardown gets control.
+    internal static int CheckFailures()
+    {
+        var startup = new ApplicationException("Startup");
+        var first = new IOException("First panel");
+        var second = new IOException("Second panel");
+        var flush = new IOException("Flush");
+        var app = FrameDesktop.Create("FrameShutdownErrors");
+        try
+        {
+            app.Run(ui =>
+            {
+                foreach (var failure in new[] { first, second })
+                {
+                    var panel = WindowOptions.ForPanel(failure.Message, new("Ready", "OK", () => { }));
+                    ui.Open(failure.Message, panel).Closed += () => throw failure;
+                }
+                ui.OnShutdown(_ => throw flush);
+                throw startup;
+            });
+        }
+        catch (AggregateException error)
+        {
+            var failures = error.Flatten().InnerExceptions;
+            Console.WriteLine($"Shutdown errors: {string.Join(", ", failures.Select(e => e.Message))}");
+            if (failures.Count == 4 && failures.Contains(startup) && failures.Contains(first)
+                && failures.Contains(second) && failures.Contains(flush)) return 0;
+            throw;
+        }
+        return 1;
+    }
+
     internal static int Run()
     {
         var directory = Directory.CreateTempSubdirectory();
