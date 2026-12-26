@@ -5,11 +5,30 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 
 def run(*command):
     subprocess.run(command, check=True)
+
+
+def sign_code(identity, target, *options):
+    signing = ["codesign", "--force", "--sign", identity]
+    if identity == "-":
+        signing.append("--timestamp=none")
+    else:
+        signing.extend(["--timestamp", "--options", "runtime"])
+    # A hosted Mac's clock can jump mid-signature. Retry that one local operation
+    # once. Developer ID builds must always succeed with a trusted timestamp.
+    command = [*signing, *options, target]
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+    if result.returncode:
+        print(result.stderr, flush=True)
+        if identity != "-" or "timestamps differ by" not in result.stderr:
+            result.check_returncode()
+        time.sleep(1)
+        run(*command)
 
 
 def bundle(args):
@@ -41,15 +60,12 @@ def bundle(args):
         (contents / "Info.plist").write_bytes(plistlib.dumps(metadata))
         entitlements = temp / "runtime.plist"
         entitlements.write_bytes(plistlib.dumps({"com.apple.security.cs.allow-jit": True}))
-        sign = ["codesign", "--force", "--sign", args.identity]
-        if args.identity != "-":
-            sign.extend(["--timestamp", "--options", "runtime"])
         for file in sorted(binaries.rglob("*")):
             if file.is_file() and (file.suffix == ".dylib" or file.name in ("frame_tray", "createdump")):
                 if file.name == "frame_tray":
                     file.chmod(0o755)
-                run(*sign, file)
-        run(*sign, "--entitlements", entitlements, app)
+                sign_code(args.identity, file)
+        sign_code(args.identity, app, "--entitlements", entitlements)
         run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
         if args.notary_profile:
             archive = temp / "submission.zip"

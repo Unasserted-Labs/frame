@@ -8,6 +8,7 @@ internal static class UnavailableProfile
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", null);
         var name = "FrameRecovery-" + Guid.NewGuid().ToString("N");
         var root = Directory.CreateDirectory(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), name));

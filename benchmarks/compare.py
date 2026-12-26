@@ -25,7 +25,9 @@ from time import monotonic, sleep
 import psutil
 
 
-MEMORY = {'win32': 'private', 'darwin': 'uss', 'linux': 'pss'}[sys.platform]
+# macOS hosted runners can read resident memory but reject psutil's privileged
+# full-info query. Keep the native counter name and scope in every result.
+MEMORY = {'win32': 'private', 'darwin': 'rss', 'linux': 'pss'}[sys.platform]
 # Only copy known numeric host markers into the results. Stderr can contain
 # unrelated application messages, URLs or credentials.
 TRACE = re.compile(
@@ -77,7 +79,7 @@ def snapshot(root, memory=False):
             cpu = proc.cpu_times()
             ticks[(proc.pid, proc.create_time())] = cpu.user + cpu.system
             if memory:
-                info = proc.memory_info() if sys.platform == 'win32' else proc.memory_full_info()
+                info = proc.memory_full_info() if MEMORY == 'pss' else proc.memory_info()
                 sizes.append(getattr(info, MEMORY))
         except (psutil.Error, OSError, AttributeError, NotImplementedError):
             unreadable += 1

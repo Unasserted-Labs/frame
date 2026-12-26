@@ -489,6 +489,14 @@ void Loop::browser(const std::shared_ptr<Window>& window) {
     ComText local;
     check(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local.value));
     const auto profile = std::wstring(local.value) + L"\\" + name + L"\\WebView2";
+    // Some runtimes do not complete the environment callback when a file
+    // occupies the profile directory. Fail this window before starting COM work.
+    // A configured WebView2 override takes precedence over our default path.
+    if (!GetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", nullptr, 0)) {
+        const auto attributes = GetFileAttributesW(profile.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+            throw HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+    }
     // Advertise the actual target SDK compatibility version to the runtime.
     auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
     if (!options) throw E_OUTOFMEMORY;
