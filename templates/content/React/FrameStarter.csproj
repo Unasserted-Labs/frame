@@ -8,24 +8,21 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <FrontendSource Include="**/*.html;**/*.tsx;**/*.ts;**/*.css;tsconfig.json"
-                    Exclude="node_modules/**;dist/**;obj/**;bin/**" />
     <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
     <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[$(FrameVersion)]" />
   </ItemGroup>
   <Target Name="InstallFrontend" Inputs="package.json;package-lock.json" Outputs="node_modules/.package-lock.json">
     <Exec Command="npm ci --no-audit --no-fund" />
   </Target>
-  <Target Name="BuildFrontend" DependsOnTargets="InstallFrontend"
-          Inputs="@(FrontendSource);package.json;package-lock.json" Outputs="dist/index.html">
-    <Exec Command="npm run build" />
-  </Target>
-  <Target Name="IncludeFrontend" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildFrontend"
+  <!-- Let Vite resolve its full dependency graph, including deleted files and public assets.
+       Collect the new output before the SDK tracks files for incremental build/publish cleanup. -->
+  <Target Name="BuildFrontend" BeforeTargets="AssignTargetPaths" DependsOnTargets="InstallFrontend"
           Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="npm run build" />
     <ItemGroup>
       <BuiltAsset Include="dist/**/*" />
       <Content Include="@(BuiltAsset)" Link="wwwroot/%(BuiltAsset.RecursiveDir)%(BuiltAsset.Filename)%(BuiltAsset.Extension)"
-               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+               CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     </ItemGroup>
   </Target>
 </Project>

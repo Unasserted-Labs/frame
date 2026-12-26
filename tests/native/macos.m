@@ -7,8 +7,24 @@
 #include <assert.h>
 
 static FRTray *tray;
-static BOOL quitRequested;
+static int quitRequests;
 static int closed;
+
+static void exerciseSavePanel(uint64_t owner) {
+    // The modal AppKit loop can run timers without processing the main dispatch queue.
+    __block BOOL observed = NO;
+    NSTimer *cancel = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        if (pickerOwner != owner || !picker) return;
+        assert(![picker isKindOfClass:NSOpenPanel.class]);
+        assert([picker.nameFieldStringValue.stringByDeletingPathExtension isEqual:@"Notes"]);
+        observed = YES;
+        [picker cancel:nil];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:cancel forMode:NSModalPanelRunLoopMode];
+    assert(frame_save_file(owner, "Notes.txt") == NULL);
+    [cancel invalidate];
+    assert(observed && !picker && !pickerOwner && windows[@(owner)].live);
+}
 
 static void exerciseTray(void) {
     // Run after the menu bar has had a turn to lay out its new status item.
@@ -48,6 +64,9 @@ static void exerciseTray(void) {
     options.flyout = options.ephemeral = 0;
     assert(frame_open(2, &options));
     assert(windows[@2].web.configuration.websiteDataStore.persistent);
+    exerciseSavePanel(2);
+    [NSApp terminate:nil];
+    assert(quitRequests == 1 && running && closed == 1 && windows[@2].live);
     [NSApp terminate:nil];
 }
 
@@ -61,7 +80,7 @@ static int receiveEvent(void *ctx, uint64_t key, int event, const char *uri, con
             });
             break;
         case FRAME_CLOSED: closed++; break;
-        case FRAME_QUIT: quitRequested = YES; break;
+        case FRAME_QUIT: return ++quitRequests > 1;
         case FRAME_FAILED: abort();
     }
     return 1;
@@ -70,7 +89,7 @@ static int receiveEvent(void *ctx, uint64_t key, int event, const char *uri, con
 int main(void) {
     assert(frame_can_notify() == 0); // No bundle identity in this command-line test.
     assert(frame_run(NULL, receiveEvent, "FRAME", 0));
-    assert(quitRequested && closed == 2);
+    assert(quitRequests == 2 && closed == 2);
     puts("AppKit tray, flyout, storage and quit checks passed");
     return 0;
 }

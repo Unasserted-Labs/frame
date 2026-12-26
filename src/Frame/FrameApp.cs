@@ -1,7 +1,7 @@
 namespace Frame;
 
 /// <summary>One application loop per process. Enter Run synchronously on the main thread.</summary>
-public sealed class FrameApp(IDesktopBackend backend, bool background = false)
+public sealed partial class FrameApp(IDesktopBackend backend, bool background = false)
 {
     private readonly IDesktopBackend backend = backend ?? throw new ArgumentNullException(nameof(backend));
     private readonly Dictionary<string, FrameWindow> windows = new(StringComparer.Ordinal);
@@ -29,10 +29,11 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
         CancellationTokenRegistration registration = default;
         try
         {
+            backend.QuitRequested += ApproveQuit;
             var result = backend.Run(() =>
             {
                 thread = Environment.CurrentManagedThreadId;
-                registration = cancellation.Register(() => Post(Exit));
+                registration = cancellation.Register(() => Post(Stop));
                 if (!cancellation.IsCancellationRequested) start(this);
             }, background);
             return result == 0 && unhandledFailure ? 1 : result;
@@ -40,6 +41,7 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
         finally
         {
             stopping = true;
+            backend.QuitRequested -= ApproveQuit;
             registration.Dispose();
             try { DetachWindows(); }
             finally { thread = 0; }
@@ -138,7 +140,7 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
     {
         VerifyAccess();
         foreach (var window in windows.Values.ToArray())
-            if (!window.IsClosed && window.IsRetained) window.Close();
+            if (!window.IsClosed && window.IsRetained) window.Destroy();
     }
 
     /// <summary>Request a system notification on the dispatcher. Use only text suitable for public display.</summary>
@@ -149,8 +151,15 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
         backend.Notify(title, message);
     }
 
-    /// <summary>Stop the dispatcher and release all windows, including retained ones.</summary>
+    /// <summary>Request an orderly quit. Quitting or a window's Closing handler can cancel.</summary>
     public void Exit()
+    {
+        VerifyAccess();
+        if (ApproveQuit()) backend.Stop();
+    }
+
+    // A revoked owner or cancelled lifetime token cannot keep the application running.
+    internal void Stop()
     {
         VerifyAccess();
         if (stopping) return;

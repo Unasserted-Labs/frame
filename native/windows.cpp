@@ -15,6 +15,7 @@
 #include <WebView2.h>
 #include <WebView2EnvironmentOptions.h>
 #include "frame.h"
+#include "webview2-minimum.h"
 
 #include <algorithm>
 #include <atomic>
@@ -73,6 +74,24 @@ struct ComText {
     LPWSTR value = nullptr;
     ~ComText() { CoTaskMemFree(value); }
 };
+
+constexpr char RuntimeIncompatible[] = "webview2-incompatible";
+
+// Check the environment the loader actually selected, including any policy
+// override. This avoids a second runtime discovery on the launch path.
+const char* environmentFailure(HRESULT result, ICoreWebView2Environment* env) noexcept {
+    if (result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+        result == HRESULT_FROM_WIN32(ERROR_PRODUCT_UNINSTALLED)) return "webview2-missing";
+    if (result == E_NOINTERFACE) return RuntimeIncompatible;
+    if (FAILED(result) || !env) return "Unable to create the WebView2 environment.";
+    ComText version;
+    int order = 0;
+    // The SDK handles version components numerically and recognizes channel suffixes.
+    if (FAILED(env->get_BrowserVersionString(&version.value)) || !version.value ||
+        FAILED(CompareBrowserVersions(version.value, L"" FRAME_WEBVIEW2_MINIMUM, &order)) || order < 0)
+        return RuntimeIncompatible;
+    return nullptr;
+}
 
 struct Window : std::enable_shared_from_this<Window> {
     uint64_t id;
@@ -133,7 +152,8 @@ struct Loop {
     bool notifications = false, stopping = false, loading = false, iconAdded = false;
     std::unordered_map<uint64_t, std::shared_ptr<Window>> windows;
     ComPtr<ICoreWebView2Environment> environment;
-    ComPtr<IFileOpenDialog> dialog;
+    ComPtr<IFileDialog> dialog;
+    uint64_t dialogOwner = 0;
     NOTIFYICONDATAW notification{sizeof(NOTIFYICONDATAW)};
     int send(uint64_t id, int type, const char* uri = nullptr, const char* data = nullptr) const {
         return callback(context, id, type, uri, data);
@@ -153,6 +173,11 @@ template<typename Body>
 HRESULT withWindow(const std::weak_ptr<Window>& weak, Body body) noexcept {
     if (auto w = weak.lock(); w && !w->closed && loop && !loop->stopping) {
         try { body(*w); }
+        catch (HRESULT hr) {
+            // Keep required COM interface checks even after the version gate.
+            fail(w->id, hr == E_NOINTERFACE ? RuntimeIncompatible : "WebView2 operation failed.");
+            return hr;
+        }
         catch (...) {
             fail(w->id, "WebView2 operation failed.");
             return E_FAIL;
@@ -512,8 +537,8 @@ void Loop::browser(const std::shared_ptr<Window>& window) {
                 std::vector<std::shared_ptr<Window>> pending;
                 for (auto& [id, w] : owner->windows)
                     if (!w->panel && !w->closed) pending.push_back(w);
-                if (FAILED(hr) || !env) {
-                    for (auto& w : pending) fail(w->id, "Unable to create the WebView2 environment.");
+                if (const auto* error = environmentFailure(hr, env)) {
+                    for (auto& w : pending) fail(w->id, error);
                     return S_OK;
                 }
                 owner->environment = env;
@@ -527,7 +552,7 @@ void Loop::browser(const std::shared_ptr<Window>& window) {
         }).Get());
     if (FAILED(result)) {
         loading = false;
-        throw result;
+        fail(window->id, environmentFailure(result, nullptr));
     }
 }
 
@@ -580,6 +605,8 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         w->closed = true;
         w->handle = nullptr;
+        if (loop->dialog && loop->dialogOwner == w->id)
+            loop->dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
         if (w->controller) w->controller->Close();
         w->web.Reset();
         w->controller.Reset();
@@ -870,21 +897,30 @@ int frame_command_window(uint64_t id, int command, int a, int b, const char* dat
     } catch (...) { return 0; }
 }
 
-char* frame_choose(uint64_t id, int folder) {
+enum class PickMode { File, Folder, Save };
+
+static char* choosePath(uint64_t id, PickMode mode, const char* suggestedName) {
     try {
         if (!loop || loop->stopping || loop->dialog) return nullptr;
         auto pos = loop->windows.find(id);
         if (pos == loop->windows.end()) return nullptr;
         auto w = pos->second;
-        ComPtr<IFileOpenDialog> picker;
-        check(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker)));
+        ComPtr<IFileDialog> picker;
+        const auto& clsid = mode == PickMode::Save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog;
+        check(CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker)));
         FILEOPENDIALOGOPTIONS options{};
         check(picker->GetOptions(&options));
         options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT;
-        options |= folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST;
+        if (mode == PickMode::Save) {
+            options |= FOS_OVERWRITEPROMPT | FOS_NOTESTFILECREATE;
+            if (suggestedName) check(picker->SetFileName(wide(suggestedName).c_str()));
+        } else options |= mode == PickMode::Folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST;
         check(picker->SetOptions(options));
+        if (w->closed || loop->stopping) return nullptr;
         loop->dialog = picker;
+        loop->dialogOwner = id;
         const HRESULT hr = picker->Show(w->handle);
+        loop->dialogOwner = 0;
         loop->dialog.Reset();
         if (FAILED(hr) || w->closed || loop->stopping) return nullptr;
         ComPtr<IShellItem> item;
@@ -893,6 +929,14 @@ char* frame_choose(uint64_t id, int folder) {
         check(item->GetDisplayName(SIGDN_FILESYSPATH, &file.value));
         return _strdup(utf8(file.value).c_str());
     } catch (...) { return nullptr; }
+}
+
+char* frame_choose(uint64_t id, int folder) {
+    return choosePath(id, folder ? PickMode::Folder : PickMode::File, nullptr);
+}
+
+char* frame_save_file(uint64_t id, const char* suggestedName) {
+    return choosePath(id, PickMode::Save, suggestedName);
 }
 
 void frame_free(char* value) { std::free(value); }

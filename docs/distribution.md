@@ -21,7 +21,7 @@ Install the .NET 10 SDK and the runtime dependencies for the target platform lis
 From that workspace, install the template package and create an app.
 
 ```sh
-dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.9.nupkg
+dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.10.nupkg
 dotnet new frame-react -n MyApp
 cd MyApp
 dotnet run
@@ -44,7 +44,7 @@ These are publish directories. Test the final installer or signed application bu
 
 ## Build and verify the feed
 
-For local work in the FRAME repository, run `python eng/pack.py` on the host system. The default destination is `artifacts/feed`. Local packages and their template pins carry a runtime suffix such as `0.1.0-dev.9-win-x64`. They cannot collide with the combined package of the same base version in NuGet's cache. Set `FrameVersion` accordingly in consumers with an explicit version property. The probe version is reserved for tests. Use a fresh cache or bump the package version after changing the source and rebuilding a feed.
+For local work in the FRAME repository, run `python eng/pack.py` on the host system. The default destination is `artifacts/feed`. Local packages and their template pins carry a runtime suffix such as `0.1.0-dev.10-win-x64`. They cannot collide with the combined package of the same base version in NuGet's cache. Set `FrameVersion` accordingly in consumers with an explicit version property. The probe version is reserved for tests. Use a fresh cache or bump the package version after changing the source and rebuilding a feed.
 
 For a combined build, unpack each CI development feed from the same Git revision into separate directories below `artifacts/platforms`. In a checkout of that revision with Linux build dependencies, run the following commands.
 

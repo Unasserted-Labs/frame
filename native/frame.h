@@ -21,7 +21,7 @@ enum frame_event {
     FRAME_CHECK_DOCUMENT, // Stateless request filter. Return 1 to allow.
     FRAME_LOAD_FAILED, // data: optional decimal HTTP status. Revoke this document.
     FRAME_RENDERER_EXITED, // Isolated to the affected window.
-    FRAME_QUIT // User requested application termination, distinct from closing a window.
+    FRAME_QUIT // User requested application termination. Stop only when the callback returns 1.
 };
 typedef int (*frame_callback)(void *context, uint64_t id, int event,
     const char *uri, const char *data);
@@ -43,13 +43,15 @@ FRAME_API int frame_run(void *context, frame_callback callback, const char *app_
 FRAME_API int frame_wake(void);
 FRAME_API void frame_stop(void);
 // Open creates and shows the window. It is called by the managed first Show.
-// Before a user close emit CLOSE_REQUEST. Return 0 means cancel (managed will hide).
+// Before a user close emit CLOSE_REQUEST. Return 0 means cancelled or already handled.
 // Command CLOSE unconditionally destroys. Emit CLOSED exactly once when destroyed.
 // HIDDEN and SHOWN report visibility changes. FAILED with id zero is fatal. Nonzero ids fail only that view.
 FRAME_API int frame_open(uint64_t id, const frame_options *options);
 FRAME_API int frame_command_window(uint64_t id, int command, int a, int b, const char *data);
 // Picker returns malloc-owned UTF-8 or null. Folder = 1, file = 0.
 FRAME_API char *frame_choose(uint64_t id, int folder);
+// Save As takes an optional suggested filename. It never writes the file.
+FRAME_API char *frame_save_file(uint64_t id, const char *suggested_name);
 FRAME_API void frame_free(char *value);
 FRAME_API int frame_notify(const char *title, const char *message);
 // Browser-free status panel. One button, uses the given text. Notify

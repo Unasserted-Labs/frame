@@ -11,7 +11,8 @@
 @class FRSurface;
 static NSMutableDictionary<NSNumber *, FRSurface *> *windows;
 static WKWebsiteDataStore *ephemeralStore;
-static NSOpenPanel *picker;
+static NSSavePanel *picker;
+static uint64_t pickerOwner;
 static frame_callback callback;
 static void *context;
 static BOOL notificationsEnabled;
@@ -119,6 +120,7 @@ static BOOL localURL(NSURL *url, NSURL *source) {
 - (void)dispose {
     uint64_t key = _key;
     if (windows[@(key)] != self) return;
+    if (pickerOwner == key) [picker cancel:nil];
     _window.delegate = nil;
     _web.navigationDelegate = nil;
     _web.UIDelegate = nil;
@@ -240,8 +242,7 @@ static BOOL localURL(NSURL *url, NSURL *source) {
 @implementation FRApplicationDelegate
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return NO; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-    emit(0, FRAME_QUIT, nil, nil);
-    frame_stop();
+    if (emit(0, FRAME_QUIT, nil, nil) == 1) frame_stop();
     return NSTerminateCancel;
 }
 @end
@@ -478,20 +479,38 @@ int frame_command_window(uint64_t key, int command, int a, int b, const char *da
     } @catch (NSException *error) { return 0; }
 }
 
-char *frame_choose(uint64_t key, int folder) {
+typedef NS_ENUM(NSInteger, FRPickMode) { FRPickFile, FRPickFolder, FRPickSave };
+
+static char *choosePath(uint64_t key, FRPickMode mode, const char *suggestedName) {
     if (!NSThread.isMainThread || !running || picker) return NULL;
     @try {
         FRSurface *owner = windows[@(key)];
-        if (!owner.web) return NULL;
-        picker = NSOpenPanel.openPanel;
-        picker.canChooseDirectories = folder != 0;
-        picker.canChooseFiles = folder == 0;
-        picker.allowsMultipleSelection = NO;
+        if (!owner.window) return NULL;
+        if (mode == FRPickSave) {
+            picker = NSSavePanel.savePanel;
+            picker.canCreateDirectories = YES;
+            if (suggestedName) picker.nameFieldStringValue = string(suggestedName);
+        } else {
+            NSOpenPanel *open = NSOpenPanel.openPanel;
+            open.canChooseDirectories = mode == FRPickFolder;
+            open.canChooseFiles = mode == FRPickFile;
+            open.allowsMultipleSelection = NO;
+            picker = open;
+        }
+        pickerOwner = key;
         if ([picker runModal] != NSModalResponseOK || !running || windows[@(key)] != owner) return NULL;
         const char *path = picker.URL.path.UTF8String;
         return path ? strdup(path) : NULL;
     } @catch (NSException *error) { return NULL; }
-    @finally { picker = nil; }
+    @finally { pickerOwner = 0; picker = nil; }
+}
+
+char *frame_choose(uint64_t key, int folder) {
+    return choosePath(key, folder ? FRPickFolder : FRPickFile, NULL);
+}
+
+char *frame_save_file(uint64_t key, const char *suggestedName) {
+    return choosePath(key, FRPickSave, suggestedName);
 }
 
 void frame_free(char *value) { free(value); }

@@ -67,6 +67,34 @@ Commands have case-sensitive names of 1–64 ASCII letters or digits. Each page 
 
 The entire typed request envelope fits in 65,536 UTF-16 code units and 32 levels of JSON nesting. Responses are limited to 65,536 encoded UTF-8 bytes. Use an application-owned endpoint for large transfers or streaming. Input is validated before dispatch. Malformed envelopes, untrusted senders and replayed sequence numbers receive no reply. A new navigation, document commit or window close invalidates outstanding work. A late callback cannot deliver its result to a replacement document.
 
+## Using TypeScript
+
+The React template includes [desktop.ts](../samples/React/desktop.ts). Add your command signatures to its `FrameCommands` interface or extend the interface from an imported module. For the `lookup` binding above, add this to a file alongside `desktop.ts`.
+
+```ts
+import { isFrameError, onDesktopReady } from "./desktop";
+
+declare module "./desktop" {
+  interface FrameCommands {
+    lookup: { request: { id: number }; response: { id: number; title: string } };
+  }
+}
+
+onDesktopReady(async () => {
+  const desktop = window.frameDesktop;
+  if (!desktop) return;
+  try {
+    const entry = await desktop.invoke("lookup", { id: 42 }, { timeoutMs: 5000 });
+    console.log(entry.title);
+  } catch (error) {
+    if (isFrameError(error) && error.code === "cancelled") return;
+    throw error;
+  }
+});
+```
+
+Commands outside the map return `Promise<unknown>`. The map helps TypeScript check calls and infer results. The .NET application still has to bind each command and validate its inputs.
+
 ## Dispatcher commands
 
 For a synchronous picker or a simple action, use `window.Bind("pick", () => window.Choose(Picker.File))` and `await frameDesktop.call("pick")`. This existing API accepts no arguments and returns a string or null. The page can have several calls outstanding, but the dispatcher runs these handlers serially. A nested picker request, unknown name, handler exception, timeout or cancellation resolves to null. Synchronous work already underway cannot be aborted. Prefer `BindAsync` and `invoke` when a caller must distinguish failure from a valid null result.

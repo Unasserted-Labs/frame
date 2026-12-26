@@ -16,7 +16,14 @@ var code = app.Run(ui => ui.Open("main", new("FRAME", page), window =>
     window.Bind("ping", () => "Pong");
     window.Bind("verified", () =>
     {
-        if (args.Contains("--picker") && window.Choose(Picker.Folder) != null) return null;
+        if (args.Contains("--cancel-save") && window.ChooseSaveFile("Notes.txt") != null) return null;
+        if (args.Contains("--picker"))
+        {
+            if (window.Choose(Picker.Folder) != null || window.ChooseSaveFile() != null) return null;
+            const string suggestion = "Résumé 文書.txt";
+            var destination = window.ChooseSaveFile(suggestion);
+            if (Path.GetFileName(destination) != suggestion || File.Exists(destination)) return null;
+        }
         verified = true;
         Console.WriteLine("Local asset and round trip verified");
         if (smoke) ui.Post(window.Close);

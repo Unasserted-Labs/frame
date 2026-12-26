@@ -19,7 +19,9 @@ public enum Features
     /// <summary>Native panels without a browser instance.</summary>
     StatusPanels = 32,
     /// <summary>Transient web content positioned at the notification icon.</summary>
-    WebFlyouts = 64
+    WebFlyouts = 64,
+    /// <summary>Native Save As picker with overwrite confirmation.</summary>
+    SaveFile = 128
 }
 
 /// <summary>Native selection dialog requested by <see cref="FrameWindow.Choose"/>.</summary>
@@ -38,6 +40,9 @@ public interface IDesktopBackend
 {
     /// <summary>Operations available on this provider.</summary>
     Features Features { get; }
+
+    /// <summary>Ask the host before a native application quit. Stop the loop only when approved.</summary>
+    event Func<bool>? QuitRequested { add { } remove { } }
 
     /// <summary>Run the dispatcher synchronously. A background loop outlives its last window.</summary>
     int Run(Action started, bool background);
@@ -98,6 +103,8 @@ public interface INativeWindow
     void FullScreen(bool enabled) => throw new NotSupportedException();
     /// <summary>Show a native picker and return the selected path or null on cancellation.</summary>
     string? Choose(Picker type) => throw new NotSupportedException();
+    /// <summary>Choose a file destination without writing it. Confirm replacement of existing files.</summary>
+    string? ChooseSaveFile(string? suggestedName) => throw new NotSupportedException();
 }
 
 /// <summary>Capability checks for custom and built-in desktop providers.</summary>

@@ -9,7 +9,7 @@ public enum WebStorage
     Persistent
 }
 
-/// <summary>Policy for user close and <see cref="FrameWindow.Dismiss"/>. Explicit Close always destroys the window.</summary>
+/// <summary>Policy for user close and <see cref="FrameWindow.Dismiss"/> after Closing approves the request.</summary>
 public enum CloseBehavior
 {
     /// <summary>Release the window and its document immediately. This is the default.</summary>

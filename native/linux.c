@@ -426,17 +426,25 @@ int frame_command_window(uint64_t number, int command, int a, int b, const char 
     return 1;
 }
 
-char *frame_choose(uint64_t number, int folder)
+static char *choose_path(uint64_t number, GtkFileChooserAction action, const char *suggested_name)
 {
+    static gboolean picking;
     gpointer id = key(number);
     Window *w = find(id);
-    if (!w || stopping) return NULL;
-    GtkWidget *dialog = gtk_file_chooser_dialog_new(folder ? "Select folder" : "Select file",
-        GTK_WINDOW(w->window), folder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN,
-        "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, NULL);
+    if (!w || stopping || picking) return NULL;
+    picking = TRUE;
+    gboolean save = action == GTK_FILE_CHOOSER_ACTION_SAVE;
+    const char *title = save ? "Save As" :
+        (action == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? "Select folder" : "Select file");
+    GtkWidget *dialog = gtk_file_chooser_dialog_new(title, GTK_WINDOW(w->window), action,
+        "_Cancel", GTK_RESPONSE_CANCEL, save ? "_Save" : "_Open", GTK_RESPONSE_ACCEPT, NULL);
     // A managed stop can destroy the parent during gtk_dialog_run.
     g_object_ref_sink(dialog);
     gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
+    if (save) {
+        gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
+        if (suggested_name) gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), suggested_name);
+    }
     char *result = NULL;
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT && find(id) && !stopping) {
         char *filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
@@ -451,7 +459,18 @@ char *frame_choose(uint64_t number, int folder)
     }
     gtk_widget_destroy(dialog);
     g_object_unref(dialog);
+    picking = FALSE;
     return result;
+}
+
+char *frame_choose(uint64_t number, int folder)
+{
+    return choose_path(number, folder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN, NULL);
+}
+
+char *frame_save_file(uint64_t number, const char *suggested_name)
+{
+    return choose_path(number, GTK_FILE_CHOOSER_ACTION_SAVE, suggested_name);
 }
 
 void frame_free(char *value) { free(value); }

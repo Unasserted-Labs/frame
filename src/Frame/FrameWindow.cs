@@ -90,6 +90,12 @@ public sealed partial class FrameWindow
     /// <summary>Request a new size subject to platform constraints.</summary>
     public void Resize(int width, int height) => Handle.Resize(width, height);
 
-    /// <summary>Permanently destroy the window regardless of its dismissal policy.</summary>
-    public void Close() => Handle.Close();
+    /// <summary>Request destruction regardless of dismissal policy. Closing can cancel.</summary>
+    public void Close()
+    {
+        var handle = Handle;
+        if (app.ApproveClose(this, WindowCloseReason.Close)) handle.Close();
+    }
+
+    internal void Destroy() => Handle.Close();
 }

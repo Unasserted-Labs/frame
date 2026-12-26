@@ -274,7 +274,7 @@ public sealed class DesktopSession : IDisposable
                 if (!app.Post(() => { if (!main.IsClosed) main.Focus(); })) return;
         }
         catch (IOException) { }
-        app.Post(app.Exit);
+        app.Post(app.Stop);
     }
 
     private static void Close(Process child)

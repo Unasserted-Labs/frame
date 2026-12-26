@@ -71,14 +71,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         if (failed) return 0;
         if (kind is HostEvent.LoadFailed or HostEvent.RendererExited or HostEvent.Failed)
         {
-            var problem = kind switch
-            {
-                HostEvent.LoadFailed => WindowFailureKind.Navigation,
-                HostEvent.RendererExited => WindowFailureKind.RendererExited,
-                _ => WindowFailureKind.WebView
-            };
-            return Fail(new WindowFailure(problem,
-                int.TryParse(data, out int status) && status is >= 400 and <= 599 ? status : null));
+            return Fail(DescribeFailure(kind, data));
         }
         if (options.Panel != null || !Uri.TryCreate(source, UriKind.Absolute, out var uri)) return 0;
         switch (kind)
@@ -110,6 +103,16 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         }
         return 1;
     }
+
+    internal static WindowFailure DescribeFailure(HostEvent kind, string? detail) => kind switch
+    {
+        HostEvent.LoadFailed => new(WindowFailureKind.Navigation,
+            int.TryParse(detail, out var status) && status is >= 400 and <= 599 ? status : null),
+        HostEvent.RendererExited => new(WindowFailureKind.RendererExited),
+        HostEvent.Failed when detail == "webview2-missing" => new(WindowFailureKind.RuntimeMissing),
+        HostEvent.Failed when detail == "webview2-incompatible" => new(WindowFailureKind.RuntimeIncompatible),
+        _ => new(WindowFailureKind.WebView)
+    };
 
     private int Fail(WindowFailure failure)
     {
@@ -148,12 +151,16 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
     public void Suspend() => Host.Execute(id, Command.Suspend, 0, 0, null);
     public void Resume() => Host.Execute(id, Command.Resume, 0, 0, null);
 
-    public string? Choose(Picker type)
-    {
-        var result = Host.Choose(id, type switch
+    public string? Choose(Picker type) =>
+        ReadPath(Host.Choose(id, type switch
         {
             Picker.Folder => 1, Picker.File => 0, _ => throw new ArgumentOutOfRangeException(nameof(type))
-        });
+        }));
+
+    public string? ChooseSaveFile(string? suggestedName) => ReadPath(Host.ChooseSaveFile(id, suggestedName));
+
+    private static string? ReadPath(nint result)
+    {
         if (result == 0) return null;
         try { return Marshal.PtrToStringUTF8(result); }
         finally { Host.Free(result); }

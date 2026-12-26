@@ -10,7 +10,11 @@ public enum WindowFailureKind
     /// <summary>The first document did not finish before the configured startup deadline.</summary>
     StartupTimeout,
     /// <summary>A window-specific browser operation such as attachment or sending a reply failed.</summary>
-    WebView
+    WebView,
+    /// <summary>The required system web runtime is not installed. Install it before retrying.</summary>
+    RuntimeMissing,
+    /// <summary>The selected web runtime lacks a required capability. Update it before retrying.</summary>
+    RuntimeIncompatible
 }
 
 /// <summary>Failure details without sensitive document URLs or native error text.</summary>
@@ -79,7 +83,7 @@ public sealed partial class FrameWindow
         else
         {
             app.ReportUnhandledFailure();
-            Close();
+            Destroy();
         }
     }
 

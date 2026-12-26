@@ -22,6 +22,57 @@ public class Services
             backend.Features |= Features.Dialogs;
             Assert.Null(w.Choose(Picker.File));
             Assert.Null(w.Choose(Picker.Folder));
+            Assert.Throws<NotSupportedException>(() => w.ChooseSaveFile());
+            backend.Features |= Features.SaveFile;
+            Assert.Null(w.ChooseSaveFile());
+        });
+    }
+
+    [Fact]
+    public void SaveAsSuggestsJustANameAndReturnsTheUsersDestination()
+    {
+        var backend = new Backend();
+        backend.Features |= Features.SaveFile;
+        new FrameApp(backend).Run(app =>
+        {
+            var window = app.Open("id", new("Demo", new("http://127.0.0.1")));
+            var destination = Path.Combine(Path.GetTempPath(), "Chosen name.txt");
+            backend.Windows.Single().OnSaveFile = name =>
+            {
+                Assert.Equal("Résumé 文書.txt", name);
+                return destination;
+            };
+            Assert.Equal(destination, window.ChooseSaveFile("Résumé 文書.txt"));
+            backend.Windows.Single().OnSaveFile = _ =>
+            {
+                window.Close();
+                return destination;
+            };
+            Assert.Null(window.ChooseSaveFile());
+            Assert.Throws<ObjectDisposedException>(() => window.ChooseSaveFile());
+        });
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("..")]
+    [InlineData("note.")]
+    [InlineData("note ")]
+    [InlineData("../notes.txt")]
+    [InlineData(@"C:\notes.txt")]
+    [InlineData("notes.txt:stream")]
+    [InlineData("name\0other")]
+    [InlineData("note\n.txt")]
+    [InlineData("*.txt")]
+    public void InvalidSaveNamesNeverReachThePicker(string name)
+    {
+        var backend = new Backend();
+        backend.Features |= Features.SaveFile;
+        new FrameApp(backend).Run(app =>
+        {
+            var window = app.Open("id", new("Demo", new("http://127.0.0.1")));
+            backend.Windows.Single().OnSaveFile = _ => throw new InvalidOperationException();
+            Assert.Throws<ArgumentException>(() => window.ChooseSaveFile(name));
         });
     }
 }

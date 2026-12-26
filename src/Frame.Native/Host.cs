@@ -46,6 +46,9 @@ internal static partial class Host
     [LibraryImport(Dll, EntryPoint = "frame_choose")]
     internal static partial nint Choose(ulong id, int folder);
 
+    [LibraryImport(Dll, EntryPoint = "frame_save_file", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial nint ChooseSaveFile(ulong id, string? suggestedName);
+
     [LibraryImport(Dll, EntryPoint = "frame_free")]
     internal static partial void Free(nint text);
 

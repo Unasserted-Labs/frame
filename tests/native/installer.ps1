@@ -19,6 +19,9 @@ function Invoke-TestProgram([string]$File, [string[]]$Options) {
     if ($process.ExitCode) { throw "$File exited with $($process.ExitCode)" }
 }
 $quiet = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+& $iscc /Qp "/O$root" tests/native/webview2-check.iss
+if ($LASTEXITCODE) { throw "WebView2 version test compilation failed" }
+Invoke-TestProgram "$root\WebView2Check.exe" $quiet
 Invoke-TestProgram "$root\Minimal-Setup.exe" ($quiet + @("/DIR=`"$install`""))
 try {
     Invoke-TestProgram "$install\Minimal.exe" @('--smoke')

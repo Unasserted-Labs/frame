@@ -15,8 +15,9 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
     private bool background, stopping;
     private bool userQuit;
     internal int QuitExitCode { get; set; }
+    public event Func<bool>? QuitRequested;
 
-    public Features Features => Features.Windows | Features.MultipleWindows | Features.Dialogs |
+    public Features Features => Features.Windows | Features.MultipleWindows | Features.Dialogs | Features.SaveFile |
         Features.DocumentMessages | Features.StatusPanels |
         (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? Features.WebFlyouts : Features.None) |
         (notifications && (!OperatingSystem.IsMacOS() || Host.MacCanNotify() != 0)
@@ -121,6 +122,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
                 dispatcher.Dispatch();
                 break;
             case HostEvent.Quit:
+                if (QuitRequested?.Invoke() == false) return 0;
                 userQuit = true;
                 break;
             case HostEvent.Failed when id == 0:

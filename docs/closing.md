@@ -1,0 +1,44 @@
+# Protect unsaved work
+
+Attach handlers in the window configuration callback. FRAME runs them synchronously on the dispatcher. A cancelled request leaves the window and its bindings intact. This example uses an editor's own confirmation UI and save routine.
+
+```csharp
+ui.Open("notes", new WindowOptions("Notes", page), window =>
+{
+    window.Closing += (_, request) =>
+    {
+        if (!editor.HasUnsavedChanges) return;
+
+        // Return to the event loop before showing the confirmation UI.
+        request.Cancel = true;
+        editor.AskToSave(request.Reason);
+    };
+});
+```
+
+If confirmation involves a worker or a web dialog, cancel **before** returning from the handler. Do not await a decision inside the handler. Keep one confirmation active per document, save the intended revision and check that it is still current before clearing the dirty flag. Use [ChooseSaveFile](dialogs.md) on the dispatcher if the user needs a destination. Leave the document dirty on cancellation or a write failure.
+
+After saving, post a new request to the dispatcher. It runs the checks again, including checks for changes made while the dialog was visible.
+
+```csharp
+ui.Post(() =>
+{
+    if (window.IsClosed || editor.HasUnsavedChanges) return;
+    switch (reason)
+    {
+        case WindowCloseReason.Quit: ui.Exit(); break;
+        case WindowCloseReason.Dismiss: window.Dismiss(); break;
+        case WindowCloseReason.Close: window.Close(); break;
+    }
+});
+```
+
+| Request | Checks before acting |
+| --- | --- |
+| Title bar close, Escape on a flyout, or `Dismiss()` | `Closing` with `Close` for destruction or `Dismiss` for a retention policy. A veto also prevents hiding or starting a retention timer. |
+| `Close()` | `Closing` with `Close`, independent of retention policy. The last foreground window also checks `FrameApp.Quitting`. A background loop remains alive. |
+| `Exit()` or native application quit, including Command-Q | `Quitting` first, then `Closing` with `Quit` on each live window, including retained views. The first veto stops the request before any view is torn down. |
+
+FRAME ignores nested close and quit requests during a decision. If a handler throws, FRAME cancels the request and records the exception type through .NET tracing. Use `Closed` for cleanup after destruction.
+
+The cancellation token passed to `Run`, loss of a desktop session owner and unhandled window failure are forced shutdown paths. Retention expiry and `ReleaseRetainedWindows()` can reclaim a dismissed view without another prompt. Protect a dirty view at dismissal and keep recoverable drafts outside the browser process. The hooks cannot prevent forced termination by the operating system.

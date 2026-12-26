@@ -10,17 +10,18 @@ public sealed partial class FrameWindow
 
     private bool RequestClose()
     {
-        if (options.OnClose == CloseBehavior.Destroy) return true;
+        if (options.OnClose == CloseBehavior.Destroy)
+            return app.ApproveClose(this, WindowCloseReason.Close);
         Dismiss();
         return false;
     }
 
-    /// <summary>Apply the user-close policy. Close always destroys the window.</summary>
+    /// <summary>Request dismissal under the user-close policy. Closing can cancel.</summary>
     public void Dismiss()
     {
         var handle = Handle;
-        if (options.OnClose == CloseBehavior.Destroy) { handle.Close(); return; }
-        if (IsRetained) return;
+        if (options.OnClose == CloseBehavior.Destroy) { Close(); return; }
+        if (IsRetained || !app.ApproveClose(this, WindowCloseReason.Dismiss)) return;
         handle.Hide();
         if (IsClosed) return;
         IsRetained = true;
@@ -30,7 +31,7 @@ public sealed partial class FrameWindow
         long scheduled = ++epoch;
         expiry = new Timer(_ => app.Post(() =>
         {
-            if (!IsClosed && IsRetained && scheduled == epoch) Close();
+            if (!IsClosed && IsRetained && scheduled == epoch) Destroy();
         }), null, options.Retention, Timeout.InfiniteTimeSpan);
     }
 

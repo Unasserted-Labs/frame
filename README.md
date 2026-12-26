@@ -17,7 +17,7 @@ Copy index.html to the output and enter Run from the process main thread. A fore
 Use the [package and template guide](docs/distribution.md) to extract the `frame-universal-feed` CI artifact and register it in a workspace NuGet.Config. From that workspace run the following commands with .NET 10 and Node 22.
 
 ```sh
-dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.9.nupkg
+dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.10.nupkg
 dotnet new frame-react -n MyApp
 cd MyApp
 dotnet run
@@ -38,7 +38,7 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.9]" />
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.10]" />
   <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
 </ItemGroup>
 ```
@@ -46,6 +46,12 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 Bind commands in the window configuration callback. Load `FrameScript.Source` before the frontend entry point, then check `window.frameDesktop?.ready` or listen for `frame-ready`. The [package consumer](tests/PackageConsumer/Program.cs) shows a complete round trip. Give each window its own command list. FRAME does not require an HTTP server or a specific bundler.
 
 Use [BindAsync and frameDesktop.invoke](docs/bridge.md) for typed requests, cancellation, deadlines and concurrent calls. Keep short dispatcher operations such as native dialogs on `Bind`. An unknown authenticated legacy command resolves to null. Typed callers receive a structured error.
+
+**Upgrading an existing React app from dev.9** — Installing the template package updates future projects. For an existing project, replace the old `FrontendSource`, `BuildFrontend` and `IncludeFrontend` definitions with the [current build target](templates/content/React/FrameStarter.csproj), keep `InstallFrontend` and update [desktop.ts](samples/React/desktop.ts). This lets Vite process added, edited and deleted assets on each build and publish. Only dependency installation stays incremental.
+
+## Protecting unsaved work
+
+Subscribe to [Closing and Quitting](docs/closing.md) on the dispatcher. Set `request.Cancel` before returning to keep the document open. For Save As, [ChooseSaveFile](docs/dialogs.md) returns a path selected through the operating system. Your application decides what to write and how to handle a failed save.
 
 ## Recovery and storage
 
@@ -79,7 +85,7 @@ Install the .NET 10 SDK and Python 3.10 or later. Build on the target OS and arc
 
 | Desktop | Source build | Runtime |
 |---|---|---|
-| Windows x64 | Visual Studio Desktop development with C++ and a recent Windows SDK. Restore downloads the pinned WebView2 SDK. | [Evergreen WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) |
+| Windows x64 | Visual Studio Desktop development with C++ and a recent Windows SDK. Restore downloads the pinned WebView2 SDK. | [Evergreen WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) 122.0.2365.46 or later. See [installation and recovery](docs/release.md). |
 | Linux x64 | C11 compiler, pkg-config, libgtk-3-dev, libwebkit2gtk-4.1-dev (WebKit 2.40+), libnotify-dev | GTK 3, WebKitGTK 4.1 and libnotify. Optional tray notifications use libnotify-bin. |
 | macOS | Xcode command line tools with a recent SDK. Check the target .NET runtime’s OS requirements. | AppKit and WKWebView. Include the [native menu bar companion](docs/macos.md) when using the tray. |
 
@@ -129,7 +135,7 @@ Use a background app loop so closing a popup can leave the tray running. Each we
 ## Keep the desktop responsive
 
 - [Compact](samples/Compact) starts with a native label and button. Opening the workspace creates its first browser view. Dismiss the workspace and reopen it within five seconds to reuse the same document.
-- Set WindowOptions.OnClose to Destroy (default), Hide, Suspend or Adaptive. Dismiss follows that policy. Close always destroys. Adaptive uses WindowOptions.Retention and cancels pending expiry on focus. Treat suspension as best effort. Keep sensitive views disposable.
+- Set WindowOptions.OnClose to Destroy (default), Hide, Suspend or Adaptive. Dismiss follows that policy. Close requests destruction regardless of policy. Closing can veto either action. Adaptive uses WindowOptions.Retention and cancels pending expiry on focus. Treat suspension as best effort. Keep sensitive views disposable.
 - RunDesktopParallel overlaps service startup with the native loop. It calls the UI opener after the listener has started. The original RunDesktop retains its sequential behavior.
 - A DesktopSession owner may call PrepareMain after acquisition and before service initialization. The child must wait for its private launch line. Set CompactLaunch for a distinct primary-click URL. SeparateCompactWindow opts into a separate role when compact and full views have different retained state.
 - Set DesktopSession.Flyout before starting to override the primary action on Windows and macOS. During slow initialization call StartTray, then Ready once the listener can accept authenticated requests. Open requests coalesce by role until Ready. Disposing a failed startup drops pending requests and stops any prepared renderer. Existing Start combines both steps.
@@ -138,7 +144,7 @@ Use a background app loop so closing a popup can leave the tray running. Each we
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.9-win-x64`. The combined CI feed uses `0.1.0-dev.9` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
+Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.10-win-x64`. The combined CI feed uses `0.1.0-dev.10` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
 
 To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md) and [paired performance](benchmarks). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
 

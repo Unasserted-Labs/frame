@@ -49,6 +49,8 @@ jobs:
           dotnet run -c Release --no-build --project samples/Minimal -- --smoke
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run -c Release --no-build --project samples/Multiple
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/native/save-file.py
       - name: Native window lifetime on macOS
         if: runner.os == 'macOS'
         run: |
@@ -82,7 +84,7 @@ jobs:
         run: |
           dotnet run -c Release --no-build --project samples/Tray -- --smoke
           python3 tests/native/macos.py
-      - name: Cancel the native folder picker
+      - name: Exercise native folder and Save As dialogs
         if: runner.os == 'Linux'
         run: xvfb-run -a bash -c 'openbox & sleep 1; bash tests/native/picker.sh'
       - name: Test native tray actions and disposal
@@ -213,7 +215,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 9abb9cf171f410e88c094da8596805c73206c1ab
+          ref: bfa0555f2e63db132bab7077cc2396409b5ce344
           path: artifacts/control
       - uses: actions/setup-dotnet@v4
         with:
