@@ -8,7 +8,7 @@
     <NativeFile Condition="$([MSBuild]::IsOSPlatform('Linux'))">libframe_host.so</NativeFile>
     <NativeFile Condition="$([MSBuild]::IsOSPlatform('OSX'))">libframe_host.dylib</NativeFile>
     <NativeDir>$(MSBuildProjectDirectory)/obj/native/$(Configuration)/$(NativeRid)</NativeDir>
-    <WebViewSDK>1.0.3537.50</WebViewSDK>
+    <WebViewSDK>1.0.4370.26</WebViewSDK>
     <Python Condition="'$(Python)' == ''">python3</Python>
     <Python Condition="$([MSBuild]::IsOSPlatform('Windows'))">python</Python>
   </PropertyGroup>

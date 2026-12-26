@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -47,6 +47,8 @@ jobs:
           dotnet run -c Release --no-build --project samples/Multiple
       - name: Check real document policy and adaptive lifetime
         shell: bash
+        env:
+          FRAME_TRACE_STARTUP: '1'
         run: |
           run=()
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
@@ -152,13 +154,27 @@ jobs:
           fi
           dotnet publish artifacts/control/samples/Background -r "$rid" -c Release --self-contained false -o artifacts/before
           dotnet publish samples/Background -r "$rid" -c Release --self-contained false -o artifacts/after
-          "${run[@]}" python benchmarks/compare.py "artifacts/before/$exe" "artifacts/after/$exe" --pairs 5 --cycles 2 --idle 0.5 > artifacts/compare.ndjson
+          "${run[@]}" python benchmarks/compare.py "artifacts/before/$exe" "artifacts/after/$exe" --pairs 6 --cycles 2 --idle 0.5 > artifacts/compare.ndjson
           tail -1 artifacts/compare.ndjson
+      - name: Compare immediate destruction, expiry and retained reopen
+        shell: bash
+        run: |
+          run=()
+          exe=Compact.exe
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            run=(xvfb-run -a)
+            exe=Compact
+          fi
+          dotnet publish samples/Compact -c Release --self-contained false -o artifacts/compact
+          "${run[@]}" python benchmarks/retention.py "artifacts/compact/$exe" --retentions 0 1 5 --delays 1 -n 3 > artifacts/retention.ndjson
+          tail -3 artifacts/retention.ndjson
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: frame-comparison-${{ runner.os }}
-          path: artifacts/compare.ndjson
+          path: |
+            artifacts/compare.ndjson
+            artifacts/retention.ndjson
           if-no-files-found: error
       - name: Smoke test Native AOT for a standalone window
         if: runner.os == 'Linux'

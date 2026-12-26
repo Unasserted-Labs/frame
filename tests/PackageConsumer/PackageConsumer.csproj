@@ -8,4 +8,7 @@
     <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.7]" />
     <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[0.1.0-dev.7]" />
   </ItemGroup>
+  <Target Name="RecordBundleInputs" AfterTargets="PrepareForBundle" Condition="'$(PublishSingleFile)' == 'true'">
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)bundle-files.txt" Lines="@(FilesToBundle->'%(RelativePath)')" Overwrite="true" />
+  </Target>
 </Project>

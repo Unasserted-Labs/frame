@@ -13,10 +13,13 @@
 #include <shobjidl.h>
 #include <wrl.h>
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 #include "frame.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -86,8 +89,20 @@ struct Window : std::enable_shared_from_this<Window> {
     ComPtr<ICoreWebView2> web;
     UINT64 navigation = 0;
     bool committed = false, ready = false;
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point traceStart{};
 
-    explicit Window(uint64_t key) : id(key) {}
+    explicit Window(uint64_t key) : id(key) {
+        if (GetEnvironmentVariableW(L"FRAME_TRACE_STARTUP", nullptr, 0))
+            traceStart = Clock::now();
+    }
+    // Cumulative time since open. Keep diagnostics off the sample protocol.
+    void trace(const char* stage) const noexcept {
+        if (traceStart == Clock::time_point{}) return;
+        const std::chrono::duration<double, std::milli> elapsed = Clock::now() - traceStart;
+        std::fprintf(stderr, "FRAME WebView2 %llu %s %.2f ms\n",
+            static_cast<unsigned long long>(id), stage, elapsed.count());
+    }
     ~Window() {
         if (icon) DestroyIcon(icon);
         if (font) DeleteObject(font);
@@ -259,6 +274,7 @@ void Window::bind() {
                 check(args->get_Uri(&target.value));
                 check(args->get_NavigationId(&next));
                 if (loop->send(w.id, FRAME_NAVIGATING, utf8(target.value).c_str()) != 1 || w.closed) return;
+                w.trace("navigation");
                 w.navigation = next;
                 w.committed = false;
                 check(args->put_Cancel(FALSE));
@@ -276,6 +292,7 @@ void Window::bind() {
                 check(args->get_NavigationId(&current));
                 check(args->get_IsErrorPage(&error));
                 if (current != w.navigation) return;
+                w.trace("commit");
                 w.committed = !error;
                 w.ready = false;
                 ComText source;
@@ -298,6 +315,7 @@ void Window::bind() {
                 int status = 0;
                 check(response->get_HttpStatusCode(&status));
                 if (status >= 400) return;
+                w.trace("finished");
                 ComText source;
                 check(sender->get_Source(&source.value));
                 w.ready = true;
@@ -312,6 +330,10 @@ void Window::bind() {
                 if (FAILED(args->TryGetWebMessageAsString(&message.value)) ||
                     !message.value || wcsnlen(message.value, 513) > 512) return;
                 check(args->get_Source(&source.value));
+                if (w.traceStart != Clock::time_point{}) {
+                    w.trace("first-message");
+                    w.traceStart = {};
+                }
                 loop->send(w.id, FRAME_MESSAGE, utf8(source.value).c_str(), utf8(message.value).c_str());
             });
         }).Get(), &token));
@@ -351,11 +373,13 @@ void Window::bind() {
                     fail(w.id, "WebView2 process exited unexpectedly.");
             });
         }).Get(), &token));
+    trace("navigate");
     check(web->Navigate(source.c_str()));
 }
 
 void Window::attach(ICoreWebView2Environment* environment) {
     if (attaching || closed || panel) return;
+    trace("environment-ready");
     attaching = true;
     check(environment->CreateCoreWebView2Controller(handle,
         Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
@@ -368,6 +392,7 @@ void Window::attach(ICoreWebView2Environment* environment) {
             return withWindow(weak, [&](Window& window) {
                 check(hr);
                 if (!controller) throw E_FAIL;
+                window.trace("controller-ready");
                 window.controller = controller;
                 check(controller->get_CoreWebView2(&window.web));
                 window.layout();
@@ -390,8 +415,12 @@ void Loop::browser(const std::shared_ptr<Window>& window) {
     ComText local;
     check(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local.value));
     const auto profile = std::wstring(local.value) + L"\\" + name + L"\\WebView2";
+    // Advertise the actual target SDK compatibility version to the runtime.
+    auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+    if (!options) throw E_OUTOFMEMORY;
     loading = true;
-    const auto result = CreateCoreWebView2EnvironmentWithOptions(nullptr, profile.c_str(), nullptr,
+    window->trace("environment-start");
+    const auto result = CreateCoreWebView2EnvironmentWithOptions(nullptr, profile.c_str(), options.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
         [weak = std::weak_ptr<Loop>(loop)](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
             auto owner = weak.lock();
@@ -541,6 +570,7 @@ int openWindow(uint64_t id, const frame_options& o, const char* text, const char
             o.positioned ? o.x : CW_USEDEFAULT, o.positioned ? o.y : CW_USEDEFAULT,
             o.width, o.height, nullptr, nullptr, GetModuleHandleW(nullptr), w.get());
         if (!hwnd) throw E_FAIL;
+        w->trace("created");
         sizeWindow(*w, o.width, o.height, !o.positioned);
         if (o.icon && *o.icon) {
             w->icon = static_cast<HICON>(LoadImageW(nullptr, wide(o.icon).c_str(), IMAGE_ICON, 0, 0,
@@ -554,6 +584,7 @@ int openWindow(uint64_t id, const frame_options& o, const char* text, const char
         else loop->browser(w);
         ShowWindow(hwnd, SW_SHOW);
         w->visibility();
+        w->trace("mapped");
         return 1;
     } catch (...) {
         if (w->handle) DestroyWindow(w->handle);

@@ -9,7 +9,7 @@ xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background > runtime
 
 The first launch uses a fresh home and measures the UI loop at startup, then deliberately holds it idle for the no-window sample. Use open_ms for that first window. Only launches 1 and 2 start a window immediately and give a warm process-to-interaction time. A fresh profile does not flush the OS page cache. The first ping from the loaded local asset marks interaction. Interop times are 100 intervals between consecutive native handlers in a chain of 101 sequential ping/reply calls, including JS promise scheduling. A close is measured through the native Closed callback. Settled samples follow a one-second grace period and an idle interval. Look at trends over additional cycles before treating growth as a leak.
 
-Set `FRAME_TRACE_STARTUP=1` on Linux to log native creation, mapping, navigation, commit, load completion and first message timings to stderr. Leave it unset for paired comparisons.
+Set `FRAME_TRACE_STARTUP=1` on Windows or Linux to log native creation, mapping, navigation, commit, load completion and first message timings to stderr. Windows also records WebView2 environment and controller setup. Leave it unset for paired comparisons.
 
 The distribution probe sums per-file gzip and raw bytes. The engine category includes FRAME plus the managed and RID-specific native provider and loader. Total also includes the apphost, sample, assets, metadata and symbols. The framework-dependent test excludes the shared .NET runtime, installed WebView and Git. Consumer archives include a self-contained runtime. ATLAS also carries Git.
 
@@ -49,9 +49,20 @@ The first process opened three windows in succession. PSS after closing each was
 Build the same samples/Background project twice on one machine. The comparison job pins [the former default](https://github.com/Unasserted-Labs/frame/tree/0ac5e3358656e1234abf1ac9b57f95666b10da99). Keep the same release, RID and framework-dependent settings. In an isolated Python environment, install psutil 7.2.2.
 
 ```sh
-python benchmarks/compare.py /path/to/before/Background /path/to/after/Background --pairs 5 --cycles 2 --idle 0.5 > compare.ndjson
+python benchmarks/compare.py /path/to/before/Background /path/to/after/Background --pairs 6 --cycles 2 --idle 0.5 > compare.ndjson
 ```
 
 Use Background.exe on Windows or wrap the command in xvfb-run -a on headless Linux. The harness randomizes build order within each pair and separates the first profile launch from a second process using that directory. It waits for the JS interactive callback, checks 100 ping intervals, samples active and closed process trees and verifies exit. Cycle 1 reopens in an existing process. Windows reports private bytes and Linux reports PSS. The summary excludes unmatched observations. Review failures and unreadable counters before drawing conclusions.
 
-Five pairs is a smoke test. For performance decisions run at least 30 pairs on an idle machine and collect at least 100 opens for tail latency. Match GPU policy, engine version and power settings. Compact --smoke times creation of a native panel, a document response and a response after reusing the same view. These are separate workloads. The legacy tray benchmark includes two 60 ms pointer waits and polling for window visibility. For real application readiness timestamp the native command and the first successful interaction with populated data.
+Six balanced pairs are a smoke test. For performance decisions run at least 30 pairs on an idle machine and collect at least 100 opens for tail latency. Match GPU policy, engine version and power settings. The legacy tray benchmark includes two 60 ms pointer waits and polling for window visibility. For real application readiness timestamp the native command and the first successful interaction with populated data.
+
+## Compact window retention
+
+Each trial opens a native panel and a workspace. It dismisses the workspace and measures the time from a later open request through a JS acknowledgment after two animation frames. A zero retention period destroys the window immediately. At or after expiry the trial waits for the original window's Closed event before timing a fresh view. Inspect hidden_ms and closed_ms for timer delay. The panel keeps the process alive throughout the trial.
+
+```sh
+dotnet publish samples/Compact -c Release --self-contained false -o artifacts/compact
+python benchmarks/retention.py artifacts/compact/Compact --retentions 0 5 30 --delays 1 5 15 60 -n 3 > retention.ndjson
+```
+
+Use Compact.exe on Windows. Each row records real elapsed time, so the full matrix takes at least 12 minutes. CI runs three repeats each of immediate destruction, expiry at one second and retention for five seconds with a one-second delay. The p95 in a three-trial group is just its slowest trial. This workload isolates reopening and omits account and mailbox work.

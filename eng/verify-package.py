@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
@@ -22,12 +23,22 @@ with tempfile.TemporaryDirectory() as temp:
         <packageSource key="upstream"><package pattern="*" /></packageSource>
       </packageSourceMapping>
     </configuration>""")
-    subprocess.run(['dotnet', 'publish', '-c', 'Release', '-m:1', '-o', str(here / 'app')],
-                   cwd=sample, env=env, check=True)
-    graph = (here / 'app/PackageConsumer.deps.json').read_text()
-    if 'photino' in graph.lower() or any('photino' in f.name.lower() for f in (here / 'app').rglob('*')):
-        sys.exit('Retired provider found in production publish')
-    if not list((here / 'app').rglob('*frame_host.*')):
-        sys.exit('Native host missing from production publish')
     exe = 'PackageConsumer.exe' if os.name == 'nt' else 'PackageConsumer'
-    subprocess.run([str(here / 'app' / exe)], cwd=here, env=env, check=True, timeout=45)
+    env['DOTNET_BUNDLE_EXTRACT_BASE_DIR'] = str(here / 'extracted')
+    for mode in ('app', 'bundle'):
+        output = here / mode
+        flags = [] if mode == 'app' else [
+            '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
+            '--self-contained', 'false']
+        subprocess.run(['dotnet', 'publish', '-c', 'Release', '-m:1', '-o', str(output), *flags],
+                       cwd=sample, env=env, check=True)
+        inputs = (sample / 'obj/project.assets.json').read_text(encoding='utf-8')
+        inputs += (output / 'PackageConsumer.deps.json' if mode == 'app' else
+                   sample / 'obj/bundle-files.txt').read_text(encoding='utf-8')
+        if 'photino' in inputs.lower() or any('photino' in f.name.lower() for f in output.rglob('*')):
+            sys.exit(f'Retired provider found in {mode} restore or publish')
+        if mode == 'app' and not list(output.rglob('*frame_host.*')):
+            sys.exit('Native host missing from production publish')
+        if mode == 'bundle' and ('frame_host.' not in inputs or list(output.rglob('*frame_host.*'))):
+            sys.exit('Native host must be embedded in the single-file build')
+        subprocess.run([str(output / exe)], cwd=here, env=env, check=True, timeout=45)

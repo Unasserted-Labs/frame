@@ -194,7 +194,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
-    parser.add_argument('--pairs', type=int, default=5)
+    parser.add_argument('--pairs', type=int, default=6)
     parser.add_argument('--cycles', type=int, default=1)
     parser.add_argument('--idle', type=float, default=1.0)
     parser.add_argument('--timeout', type=float, default=30.0)
@@ -209,9 +209,13 @@ def main():
     rng = random.Random(args.seed)
     runs = defaultdict(dict)
     failures = 0
-    for pair in range(args.pairs):
-        order = list(binaries)
-        rng.shuffle(order)
+    # Balance order so one build does not pay most of the first-launch costs.
+    orderings = [list(binaries), list(reversed(binaries))]
+    orders = orderings * (args.pairs // 2)
+    if args.pairs % 2:
+        orders.append(rng.choice(orderings))
+    rng.shuffle(orders)
+    for pair, order in enumerate(orders):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             directories = {build: Path(tmp) / build for build in order}
             for path in directories.values():
