@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -22,6 +23,30 @@ public class TrayFlyoutTests
         Assert.Throws<ArgumentNullException>(() => new TrayFlyout("Ready", "", ok with { Invoke = null! }).Snapshot());
     }
 
+    [Theory]
+    [InlineData(96, 352, 264)]
+    [InlineData(120, 440, 330)]
+    [InlineData(144, 528, 396)]
+    [InlineData(192, 704, 528)]
+    public void FlyoutClampsToNegativeMonitorWorkAreaAtEachScale(int dpi, int width, int height)
+    {
+        var layout = new WindowsFlyoutLayout(new(-1920, -1080, 0, -40), dpi, detail: true, actions: 3);
+        Assert.Equal(new Size(width, height), layout.Size);
+        Assert.Equal(new Point(-1920, -1080), layout.Clamp(new(-2300, -1300)));
+        Assert.Equal(new Point(-width, -40 - height), layout.Clamp(new(100, 100)));
+        Assert.Equal(new Point(-1200, -900), layout.Clamp(new(-1200, -900)));
+    }
+
+    [Fact]
+    public void HighDpiOnAShortDisplayKeepsTheLastActionInsideTheFlyout()
+    {
+        var layout = new WindowsFlyoutLayout(new(1920, 0, 3200, 680), 288, detail: true, actions: 3);
+        int buttonBottom = layout.Px(layout.FirstActionTop + 2 * 46) + layout.Px(40);
+        Assert.InRange(buttonBottom, 1, layout.Size.Height);
+        Assert.True(layout.Size.Height <= 680);
+        Assert.Equal(1920, layout.Clamp(new(0, 0)).X);
+    }
+
     [Fact]
     public void VersionFourSelectionDoesNotRepeatTheMouseUp()
     {
@@ -42,18 +67,20 @@ public class TrayFlyoutTests
 public class TrayMessages;
 
 [Collection("Tray messages")]
-public class WindowsPopupTests
+public partial class WindowsPopupTests
 {
     sealed class WindowsFactAttribute : FactAttribute
     {
-        public WindowsFactAttribute()
+        public WindowsFactAttribute(bool explorer = false)
         {
             if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
                 Skip = "The native tray popup requires 64-bit Windows.";
+            else if (explorer && FindWindowW("Shell_TrayWnd", null) == 0)
+                Skip = "No Explorer taskbar on this desktop.";
         }
     }
 
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern nint FindWindowW(string name, string title);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern nint FindWindowW(string name, string? title);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint hwnd, StringBuilder text, int size);
     [DllImport("user32")] static extern int GetWindowLongW(nint hwnd, int index);
     [DllImport("user32")] static extern nint GetDlgItem(nint hwnd, int id);
@@ -196,5 +223,27 @@ public class WindowsPopupTests
         Assert.True(PostMessageW(owner, 0x8001, 0x64ff83, 0x10400));
         Assert.Equal(new TrayAnchor(-125, 100, -124, 101), await clicked.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(0, FindWindowW("FrameTrayFlyout", title));
+    }
+
+    [WindowsFact(explorer: true)]
+    public async Task RegisteredExplorerIconOwnsTheCallbackAndDisposesItsWindow()
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;
+        var title = "FRAME " + Guid.NewGuid();
+        var clicked = new TaskCompletionSource<TrayAnchor>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tray = FrameTray.Create(title, [new TrayMenuItem("Open", () => clicked.TrySetCanceled())
+        {
+            OnFlyoutClick = bounds => clicked.TrySetResult(bounds)
+        }]);
+        Assert.True(tray.IsVisible); // Registration is contingent on Explorer accepting NIM_ADD.
+        var owner = FindWindowW("Static", title);
+        Assert.NotEqual(0, owner);
+        // Use the actual registered owner. Do not click or move the user's pointer.
+        Assert.True(PostMessageW(owner, 0x8001, 0x100020, 0x10401));
+        var bounds = await clicked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(bounds.Right > bounds.Left && bounds.Bottom > bounds.Top);
+        tray.Dispose();
+        Assert.False(tray.IsVisible);
+        Assert.Equal(0, FindWindowW("Static", title));
     }
 }

@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 import os
 from pathlib import Path
 import shutil
+import sys
 from subprocess import run
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -28,7 +29,10 @@ def verify_consumer(here, sample, env, version):
             raise SystemExit("Native host missing from production publish")
         if mode == "bundle" and ("frame_host." not in inputs or list(output.rglob("*frame_host.*"))):
             raise SystemExit("Native host must be embedded in the single-file build")
-        if os.sys.platform == "darwin" and not os.access(output / "frame_tray", os.X_OK):
+        for name in ("FRAME.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt"):
+            if not (output / "licenses" / name).is_file():
+                raise SystemExit(f"Missing license {name} in {mode}")
+        if sys.platform == "darwin" and not os.access(output / "frame_tray", os.X_OK):
             raise SystemExit(f"Missing executable macOS menu helper in {mode}")
         run([output / exe], cwd=here, env=env, check=True, timeout=45)
 
@@ -49,7 +53,7 @@ def verify_targets(here, sample, env, feed):
 
 def verify_templates(here, env, feed, version):
     # Keep the test install out of the developer's global template registry.
-    isolated = dict(env, DOTNET_CLI_HOME=str(here / "cli"))
+    isolated = dict(env, DOTNET_CLI_HOME=str(here / "cli"), DOTNET_GENERATE_ASPNET_CERTIFICATE="false")
     run(["dotnet", "new", "install", feed / f"UnassertedLabs.Frame.Templates.{version}.nupkg"],
         cwd=here, env=isolated, check=True)
     for name in ("Html", "React"):
@@ -65,7 +69,8 @@ def verify_templates(here, env, feed, version):
 
 def verify(args):
     feed = args.feed.resolve()
-    version = VERSION if args.cross or (feed / f"UnassertedLabs.Frame.Native.{VERSION}.nupkg").exists() else local_version(current_rid())
+    universal = feed / f"UnassertedLabs.Frame.Native.{VERSION}.nupkg"
+    version = VERSION if args.cross or universal.is_file() else local_version(current_rid())
     with TemporaryDirectory() as temp:
         here = Path(temp)
         sample = here / "consumer"

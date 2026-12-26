@@ -16,8 +16,12 @@ static void exerciseTray(void) {
     [tray activate:tray.item.button];
     [tray receive:@[@"show", @"1", @"Starting", @"One moment", @"Open"]];
     assert(tray.popover.shown);
+    NSStackView *previous = (NSStackView *)tray.popover.contentViewController.view;
+    NSButton *stale = (NSButton *)previous.arrangedSubviews.lastObject;
     [tray receive:@[@"refresh"]];
     [tray receive:@[@"update", @"2", @"Ready", @"Two items", @"Review", @"Settings"]];
+    [tray choose:stale];
+    assert(tray.popover.shown);
     NSStackView *stack = (NSStackView *)tray.popover.contentViewController.view;
     NSButton *button = (NSButton *)stack.arrangedSubviews.lastObject;
     assert([button.title isEqual:@"Settings"]);

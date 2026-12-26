@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -69,6 +69,11 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
+      - name: Recover after loss of a dedicated WebView2 renderer
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install psutil==7.2.2
+          python tests/native/renderer.py
       - name: Check AppKit status item, actions and helper lifetime
         if: runner.os == 'macOS'
         run: |
@@ -105,6 +110,17 @@ jobs:
           dotnet publish samples/Tray -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot-tray
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (Get-Process explorer -ErrorAction SilentlyContinue) { ./artifacts/aot-tray/Tray.exe --smoke }
+      - name: Install, launch twice and uninstall a per-user Windows application
+        if: runner.os == 'Windows'
+        run: ./tests/native/installer.ps1
+      - name: Launch and relaunch an ad-hoc signed self-contained Mac bundle
+        if: runner.os == 'macOS'
+        run: |
+          dotnet publish samples/Minimal -c Release -r osx-arm64 --self-contained true -o artifacts/mac
+          python3 eng/release/bundle-macos.py artifacts/mac artifacts/FrameDemo.app --id org.frame.demo --version 1.0.0 --exe Minimal
+          test -x artifacts/FrameDemo.app/Contents/MacOS/frame_tray
+          artifacts/FrameDemo.app/Contents/MacOS/Minimal --smoke
+          artifacts/FrameDemo.app/Contents/MacOS/Minimal --smoke
       - name: Measure startup, interop and resource release
         if: runner.os == 'Linux'
         run: |
@@ -180,7 +196,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest, macos-26]
         first: [baseline, candidate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -217,6 +233,10 @@ jobs:
           dotnet publish samples/Background -r "$rid" -c Release --self-contained false -o artifacts/after
           "${run[@]}" python benchmarks/compare.py "artifacts/before/$exe" "artifacts/after/$exe" --pairs 6 --cycles 2 --idle 0.5 --trace --first ${{ matrix.first }} > artifacts/compare.ndjson
           tail -1 artifacts/compare.ndjson
+          if [[ "${{ matrix.first }}" == candidate ]]; then
+            "${run[@]}" python benchmarks/soak.py "artifacts/after/$exe" > artifacts/soak.ndjson
+            tail -1 artifacts/soak.ndjson
+          fi
       - name: Compare immediate destruction, expiry and retained reopen
         shell: bash
         run: |
@@ -238,6 +258,7 @@ jobs:
           path: |
             artifacts/compare.ndjson
             artifacts/retention.ndjson
+            artifacts/soak.ndjson
           if-no-files-found: error
       - name: Smoke test Native AOT for a standalone window
         if: runner.os == 'Linux'

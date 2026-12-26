@@ -39,6 +39,7 @@ web.MapGet("/test.js", () => Results.Text("""
 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 int failures = 0, ready = 0, echoes = 0, closed = 0;
 bool passed = false;
+bool interrupt = args.Contains("--interrupt");
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
 var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
 {
@@ -50,7 +51,9 @@ var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
         window.Failed += error =>
         {
             Console.WriteLine($"Failure {error.Kind} HTTP {error.HttpStatusCode}");
-            if (++failures == 1 && error is { Kind: WindowFailureKind.Navigation, HttpStatusCode: 503 })
+            ++failures;
+            if ((failures == 1 && error is { Kind: WindowFailureKind.Navigation, HttpStatusCode: 503 }) ||
+                (interrupt && failures == 2 && error.Kind == WindowFailureKind.RendererExited))
                 window.Retry();
             else window.Close();
         };
@@ -62,13 +65,24 @@ var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
             await gate.Task.WaitAsync(ct);
             return input;
         });
-        window.Bind("passed", () => { passed = true; ui.Post(window.Close); return null; });
+        window.Bind("passed", () =>
+        {
+            if (interrupt && failures == 1)
+                Console.WriteLine("Renderer ready for test");
+            else
+            {
+                passed = true;
+                ui.Post(window.Close);
+            }
+            return null;
+        });
         window.Bind("failed", () => { ui.Post(window.Close); return null; });
     });
 }, deadline.Token);
 Console.WriteLine($"HTTP requests {visits}, failures {failures}, ready {ready}, replies {echoes}, closed {closed}");
+int expected = interrupt ? 2 : 1;
 return result == 0 && passed && !deadline.IsCancellationRequested &&
-    visits == 2 && failures == 1 && ready == 1 && echoes == 2 && closed == 1 ? 0 : 1;
+    visits == expected + 1 && failures == expected && ready == expected && echoes == 2 * expected && closed == 1 ? 0 : 1;
 
 [JsonSerializable(typeof(string))]
 internal partial class RecoveryJson : JsonSerializerContext;

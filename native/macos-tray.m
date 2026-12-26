@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
 #import "macos-notifications.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -24,6 +25,7 @@
     if (!button) { [self stop]; return; }
     button.title = args[2];
     button.toolTip = args[1];
+    [button setAccessibilityLabel:args[1]];
     button.target = self;
     button.action = @selector(activate:);
     [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
@@ -63,6 +65,8 @@
 }
 
 - (void)choose:(NSButton *)sender {
+    // An old button may finish tracking after a refresh replaced its card.
+    if (!_popover.shown || ![sender isDescendantOf:_popover.contentViewController.view]) return;
     printf("action %ld %ld\n", (long)_revision, (long)sender.tag);
     [_popover close];
 }
@@ -99,11 +103,11 @@
         _popover.behavior = NSPopoverBehaviorTransient;
         _popover.animates = NO;
         _popover.delegate = self;
-        _popover.contentViewController = [NSViewController new];
     }
     _revision = args[1].integerValue;
-    _popover.contentViewController.view = stack;
-    _popover.contentSize = stack.frame.size;
+    NSViewController *controller = [NSViewController new];
+    controller.view = stack;
+    _popover.contentViewController = controller;
     if (!_popover.shown) {
         NSStatusBarButton *button = _item.button;
         if (@available(macOS 14.0, *)) [NSApp activate];
@@ -140,7 +144,7 @@ static void readOwner(FRTray *tray) {
     size_t size = 0;
     ssize_t length;
     while ((length = getline(&line, &size, stdin)) > 0) @autoreleasepool {
-        NSData *data = [NSData dataWithBytesNoCopy:line length:length freeWhenDone:NO];
+        NSData *data = [NSData dataWithBytes:line length:length];
         NSArray *command = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
         if (![command isKindOfClass:NSArray.class]) break;
         for (id arg in command) if (![arg isKindOfClass:NSString.class]) { command = nil; break; }

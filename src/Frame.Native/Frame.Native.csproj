@@ -22,6 +22,11 @@
           Pack="true" PackagePath="runtimes/$(NativeRid)/native/" />
     <None Include="$(FrameRuntimeAssetsPath)/runtimes/**/*" Condition="'$(FrameRuntimeAssetsPath)' != ''"
           Pack="true" PackagePath="runtimes/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="UnassertedLabs.Frame.Native.targets" Pack="true" PackagePath="buildTransitive/" />
+    <None Include="../../licenses/WebView2-*.txt" Pack="true" PackagePath="licenses/"
+          Link="licenses/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="../../LICENSE" Link="licenses/FRAME.txt" CopyToPublishDirectory="PreserveNewest"
+          Pack="false" ExcludeFromSingleFile="true" />
     <NativeSource Include="../../native/*;../../eng/native.py;$(MSBuildProjectFullPath)" />
   </ItemGroup>
   <!-- Validate even when a host for a previous, local build is up to date. -->

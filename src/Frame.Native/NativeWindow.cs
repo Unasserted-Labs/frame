@@ -4,7 +4,7 @@ namespace Frame;
 
 internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOptions options) : INativeWindow
 {
-    private bool opened, closed;
+    private bool opened, closed, failed;
     private long generation;
     public event Func<Uri, bool>? Navigating;
     public event Action<Uri>? Loading;
@@ -68,17 +68,17 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         if (kind == HostEvent.PanelAction && options.Panel is { } panel)
             return backend.Post(() => { if (!closed) panel.Invoke(); }) ? 1 : 0;
         if (kind is HostEvent.Hidden or HostEvent.Shown) return 1;
-        if (kind is HostEvent.LoadFailed or HostEvent.RendererExited)
+        if (failed) return 0;
+        if (kind is HostEvent.LoadFailed or HostEvent.RendererExited or HostEvent.Failed)
         {
-            // Never close or recreate a control inside WebView2/WebKit's callback.
-            var version = ++generation;
-            var failure = new WindowFailure(kind == HostEvent.LoadFailed
-                ? WindowFailureKind.Navigation : WindowFailureKind.RendererExited,
-                int.TryParse(data, out int status) && status is >= 400 and <= 599 ? status : null);
-            return backend.Post(() =>
+            var problem = kind switch
             {
-                if (!closed && version == generation) Failed?.Invoke(failure);
-            }) ? 1 : 0;
+                HostEvent.LoadFailed => WindowFailureKind.Navigation,
+                HostEvent.RendererExited => WindowFailureKind.RendererExited,
+                _ => WindowFailureKind.WebView
+            };
+            return Fail(new WindowFailure(problem,
+                int.TryParse(data, out int status) && status is >= 400 and <= 599 ? status : null));
         }
         if (options.Panel != null || !Uri.TryCreate(source, UriKind.Absolute, out var uri)) return 0;
         switch (kind)
@@ -111,6 +111,14 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         return 1;
     }
 
+    private int Fail(WindowFailure failure)
+    {
+        // Revoke queued messages immediately. Do not tear down a native control from its callback.
+        failed = true;
+        ++generation;
+        return backend.Post(() => { if (!closed) Failed?.Invoke(failure); }) ? 1 : 0;
+    }
+
     private void Execute(Command command, int a = 0, int b = 0, string? data = null)
     {
         ObjectDisposedException.ThrowIf(closed, this);
@@ -129,7 +137,12 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
     public void Focus() => Execute(Command.Focus);
     public void Resize(int width, int height) => Execute(Command.Resize, width, height);
     public void Close() => Execute(Command.Close);
-    public void Send(string message) => Execute(Command.Send, data: message);
+    public void Send(string message)
+    {
+        // A renderer can disappear between dispatching an async reply and receiving ProcessFailed.
+        if (!closed && !failed && Host.Execute(id, Command.Send, 0, 0, message) == 0)
+            Fail(new(WindowFailureKind.WebView));
+    }
     public void SetZoom(int percent) => Execute(Command.Zoom, percent);
     public void FullScreen(bool enabled) => Execute(Command.FullScreen, enabled ? 1 : 0);
     public void Suspend() => Host.Execute(id, Command.Suspend, 0, 0, null);

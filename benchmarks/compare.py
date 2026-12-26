@@ -165,7 +165,8 @@ def run(exe, directory, args, tags):
     if args.trace:
         env['FRAME_TRACE_STARTUP'] = '1'
     start = monotonic()
-    proc = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    invocation = [exe, '--soak'] if getattr(args, 'soak', False) else [exe]
+    proc = subprocess.Popen(invocation, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE if args.trace else None, env=env)
     try:
         threading.Thread(target=reader, daemon=True).start()

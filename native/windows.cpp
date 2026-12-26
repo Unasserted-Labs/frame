@@ -505,7 +505,7 @@ void Loop::browser(const std::shared_ptr<Window>& window) {
                 for (auto& [id, w] : owner->windows)
                     if (!w->panel && !w->closed) pending.push_back(w);
                 if (FAILED(hr) || !env) {
-                    if (!pending.empty()) fail(pending.front()->id, "Unable to create the WebView2 environment.");
+                    for (auto& w : pending) fail(w->id, "Unable to create the WebView2 environment.");
                     return S_OK;
                 }
                 owner->environment = env;

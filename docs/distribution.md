@@ -55,4 +55,4 @@ xvfb-run -a python eng/verify-package.py --feed artifacts/universal --cross --te
 
 The packer checks the source package IDs, versions and repository commit, takes the native files at the expected paths and builds all managed assemblies from the checkout. It stops on missing or duplicate input packages. Use only trusted CI artifacts. The metadata checks do not authenticate a package.
 
-Verification restores an independent application from an empty package cache, runs ordinary and single-file publishes and smokes both installed templates. The cross-publish step checks native asset selection for each runtime. It does not run foreign executables. No package is pushed to a public registry.
+Verification restores an independent application from an empty package cache, runs ordinary and single-file publishes and builds and launches both installed templates. The cross-publish step checks native asset selection for each runtime. It does not run foreign executables. No package is pushed to a public registry.

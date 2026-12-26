@@ -15,7 +15,6 @@ def run(*args, **options):
 with tempfile.TemporaryDirectory() as temp:
     companion = Path(temp) / 'frame_tray'
     run(sys.executable, 'eng/native.py', companion)
-    run('xcrun', 'lipo', companion, '-verify_arch', 'arm64', 'x86_64')
     # Only EOF follows registration, just as when the parent is killed.
     start = json.dumps(['start', 'FRAME', 'F', '1', 'Launch', 'Quit']) + '\n'
     disconnected = run(companion, input=start, stdout=subprocess.PIPE)

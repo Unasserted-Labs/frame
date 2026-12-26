@@ -3,6 +3,32 @@ using System.Runtime.InteropServices;
 
 namespace Frame;
 
+// Keep the pixel grid shared by the popup and its children. Clipping only
+// the parent would put buttons outside the keyboard-visible area at high DPI.
+internal readonly struct WindowsFlyoutLayout
+{
+    private readonly TrayAnchor work;
+    public int Dpi { get; }
+    public int FirstActionTop { get; }
+    public Size Size { get; }
+
+    public WindowsFlyoutLayout(TrayAnchor work, int monitorDpi, bool detail, int actions)
+    {
+        this.work = work;
+        FirstActionTop = detail ? 114 : 86;
+        int height = FirstActionTop + 46 * actions + 12;
+        int widthLimit = (work.Right - work.Left) * 96 / 352;
+        int heightLimit = (work.Bottom - work.Top) * 96 / height;
+        Dpi = Math.Clamp(monitorDpi, 1, Math.Max(1, Math.Min(widthLimit, heightLimit)));
+        Size = new(Px(352), Px(height));
+    }
+
+    public int Px(int value) => (value * Dpi + 48) / 96;
+    public Point Clamp(Point position) => new(
+        Math.Clamp(position.X, work.Left, work.Right - Size.Width),
+        Math.Clamp(position.Y, work.Top, work.Bottom - Size.Height));
+}
+
 internal sealed partial class WindowsTray
 {
     const string FlyoutClass = "FrameTrayFlyout";
@@ -129,24 +155,21 @@ internal sealed partial class WindowsTray
 
     private void Layout(TrayFlyout state, bool show)
     {
-        int dpi = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393) ? (int)GetDpiForWindow(popup) : 96;
-        int Px(int value) => (value * dpi + 48) / 96;
+        int monitorDpi = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393) ? (int)GetDpiForWindow(popup) : 96;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfoW(MonitorFromPoint(new(anchor.Left, anchor.Top), 2), ref info))
             throw new InvalidOperationException("Cannot find the tray monitor.");
 
         // Clamp to the work area even if the notification appears in an overflow
         // panel on a monitor to the left or above the primary display.
-        var work = info.Work;
-        int top = state.Detail.Length == 0 ? 86 : 114;
-        var size = new Size(Math.Min(Px(352), work.Right - work.Left),
-            Math.Min(Px(top + 46 * state.Actions.Length + 12), work.Bottom - work.Top));
+        var layout = new WindowsFlyoutLayout(info.Work, monitorDpi, state.Detail.Length > 0, state.Actions.Length);
+        var size = layout.Size;
+        int Px(int value) => layout.Px(value);
         var origin = new Point(anchor.Right, anchor.Top);
         bool placed = CalculatePopupWindowPosition(origin, size, 0x10028, anchor, out var rect);
-        int x = Math.Clamp(placed ? rect.Left : origin.X - size.Width, work.Left, work.Right - size.Width);
-        int y = Math.Clamp(placed ? rect.Top : origin.Y - size.Height, work.Top, work.Bottom - size.Height);
+        var position = layout.Clamp(placed ? new Point(rect.Left, rect.Top) : origin - size);
 
-        if (fontDpi != dpi)
+        if (fontDpi != layout.Dpi)
         {
             nint Font(int height, int weight) =>
                 CreateFontW(-Px(height), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
@@ -154,7 +177,7 @@ internal sealed partial class WindowsTray
             fonts[0] = Font(13, 600);
             fonts[1] = Font(21, 600);
             fonts[2] = Font(14, 400);
-            fontDpi = dpi;
+            fontDpi = layout.Dpi;
         }
         void Place(nint control, int font, int offset, int height)
         {
@@ -164,8 +187,8 @@ internal sealed partial class WindowsTray
         Place(labels[0], 0, 15, 20);
         Place(labels[1], 1, 42, 32);
         Place(labels[2], 2, 76, state.Detail.Length == 0 ? 0 : 24);
-        for (int i = 0; i < state.Actions.Length; i++) Place(buttons[i], 2, top + 46 * i, 40);
-        if (!SetWindowPos(popup, 0, x, y, size.Width, size.Height, show ? 0x40u : 0x14u))
+        for (int i = 0; i < state.Actions.Length; i++) Place(buttons[i], 2, layout.FirstActionTop + 46 * i, 40);
+        if (!SetWindowPos(popup, 0, position.X, position.Y, size.Width, size.Height, show ? 0x40u : 0x14u))
             throw new InvalidOperationException("Cannot position the flyout.");
     }
 

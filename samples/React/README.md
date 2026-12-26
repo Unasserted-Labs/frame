@@ -14,6 +14,6 @@ Rebuild the web assets before running or publishing after a UI change. To verify
 
 The .NET host chooses an available loopback port and serves only the built assets and the FRAME client script. The script loads before the React entry point. React checks both the current ready flag and the ready event to handle either startup order. A browser visiting the same page lacks the native channel, so the picker stays disabled. There is no HTTP route for opening dialogs.
 
-## Windows notification area
+## Windows notification area and macOS menu bar
 
-After the frontend build, run `dotnet run -c Release --project samples/React -- --tray` from the repository root. Activate the icon for a React shortcut panel or use the context menu to open the full folder picker or quit. The local server starts with the app. The browser starts on demand. The flyout only binds its own three commands. Pass `--tray --smoke` to verify the flyout bridge without Explorer.
+After the frontend build, run `dotnet run -c Release --project samples/React -- --tray` from the repository root. Activate the icon for a React shortcut panel or use the context menu to open the full folder picker or quit. The local server starts with the app. The browser starts on demand. The flyout only binds its own three commands. Pass `--tray --smoke` to verify the flyout bridge without a menu bar or taskbar click.

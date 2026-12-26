@@ -1,7 +1,6 @@
 """Build a local development feed or assemble a complete feed from the CI matrix."""
 from argparse import ArgumentParser
 from pathlib import Path
-from shutil import copyfile
 from subprocess import check_output, run
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
@@ -14,7 +13,7 @@ def collect(platforms, assets):
     """Only take the named native outputs. Build all managed code from this checkout."""
     commit = check_output(["git", "rev-parse", "HEAD"], text=True, cwd=ROOT).strip()
 
-    def take(project, rid, member):
+    def take(project, rid, member, destination=None):
         package_id = "UnassertedLabs." + project
         version = local_version(rid)
         matches = list(platforms.rglob(f"{package_id}.{version}.nupkg"))
@@ -29,19 +28,14 @@ def collect(platforms, assets):
             payload = archive.read(member)
             if not payload:
                 raise SystemExit(f"Empty native asset {member}")
-            path = assets / member
+            path = assets / (destination or member)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(payload)
 
     for rid, host in HOSTS.items():
-        member = f"runtimes/{rid}/native/{host}"
-        if rid == "osx-x64":
-            # Xcode compiles one universal Mach-O on the Apple Silicon runner.
-            target = assets / member
-            target.parent.mkdir(parents=True, exist_ok=True)
-            copyfile(assets / f"runtimes/osx-arm64/native/{host}", target)
-        else:
-            take("Frame.Native", rid, member)
+        # One universal Mach-O from the Apple Silicon runner covers both Mac RIDs.
+        source = "osx-arm64" if rid == "osx-x64" else rid
+        take("Frame.Native", source, f"runtimes/{source}/native/{host}", f"runtimes/{rid}/native/{host}")
     take("Frame.Tray", "osx-arm64", "tools/macos/frame_tray")
 
 

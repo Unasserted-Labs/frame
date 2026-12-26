@@ -6,6 +6,8 @@
 |---|---|---|
 | Window identity and UI thread access | [FrameApp](src/Frame/FrameApp.cs) and [FrameWindow](src/Frame/FrameWindow.cs) | Lifetime, WindowOwnershipTests |
 | Navigation policy and command lifetime | [WindowOptions](src/Frame/WindowOptions.cs) and [Document](src/Frame/Document.cs) | DocumentTests, DocumentLifetimeTests |
+| View failure and replacement | [Recovery](src/Frame/Recovery.cs) | WindowRecoveryTests, tests/native/Recovery |
+| Typed asynchronous commands | [AsyncCommands](src/Frame/AsyncCommands.cs) | BridgeTests, tests/bridge.mjs |
 | JSON requests and replies | [BridgeProtocol](src/Frame/BridgeProtocol.cs) and [Frame.js](src/Frame/Frame.js) | DocumentTests, tests/bridge.mjs |
 | Callback scheduling and platform windows | [NativeDispatcher](src/Frame.Native/NativeDispatcher.cs) and [native](native) | NativeDispatcherTests, tests/native |
 | Icon interaction and native flyouts | [Frame.Tray](src/Frame.Tray) | TrayFlyoutTests, WindowsPopupTests |
@@ -19,9 +21,9 @@ Reference UnassertedLabs.Frame.Desktop and call FrameDesktop.Create. The composi
 
 Frame.Native implements IDesktopBackend and INativeWindow. Native functions are declared in [frame.h](native/frame.h). Each platform compiles only its own source file. The bridge uses UTF-8 strings borrowed for a single call and numeric window IDs. A picker returns a separately allocated string that Host.Free releases. The callback context lives until frame_run returns. Native code queues a wake signal for worker posts. Keep the same thread for all other operations.
 
-Window creation starts at Show, after configuration and subscription. The platform reports navigation policy synchronously. Native messages are copied and posted to the UI queue so modal dialogs run after the WebView callback returns. A generation check rejects queued messages from a prior navigation. Document.cs independently validates the origin, challenge and request sequence. Frame.js uses string messages on WebView2 and typed WebKit arguments on macOS and Linux. The public frameDesktop API is unchanged.
+Window creation starts at Show, after configuration and subscription. The platform reports navigation policy synchronously. Native messages are copied and posted to the UI queue so modal dialogs run after the WebView callback returns. A generation check rejects queued messages from a prior navigation. Document.cs independently validates the origin, challenge and request sequence. Frame.js uses string messages on WebView2 and typed WebKit arguments on macOS and Linux. The original call API and the asynchronous invoke API share one document sequence.
 
-Keep package identities, public .NET signatures, JS events, command behavior, resource layout and supported capabilities compatible across upgrades. Pin a new package version, restore and rebuild the application distribution. No application code or provider selection is involved. Existing installed binaries do not upgrade themselves. Changes requiring consumer edits need a major release after 1.0 and an explicit migration before 1.0. Never reuse a package version for a different build.
+Keep package identities, public .NET signatures, JS events, command behavior, resource layout and supported capabilities compatible across upgrades. Pin a new package version, restore and rebuild the application distribution. See the README for the dev.9 storage migration. Existing installed binaries do not upgrade themselves. Changes requiring consumer edits need a major release after 1.0 and an explicit migration before 1.0. Never reuse a package version for a different build.
 
 ## Why a process per visible role
 

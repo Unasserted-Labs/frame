@@ -121,7 +121,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
             case HostEvent.Quit:
                 userQuit = true;
                 break;
-            case HostEvent.Failed:
+            case HostEvent.Failed when id == 0:
                 throw new InvalidOperationException(Marshal.PtrToStringUTF8(data) ?? "Platform WebView failed.");
             case HostEvent.Closed:
                 if (windows.Remove(id, out var closed))

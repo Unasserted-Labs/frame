@@ -8,7 +8,9 @@ public enum WindowFailureKind
     /// <summary>The page's renderer or its browser process exited unexpectedly.</summary>
     RendererExited,
     /// <summary>The first document did not finish before the configured startup deadline.</summary>
-    StartupTimeout
+    StartupTimeout,
+    /// <summary>A window-specific browser operation such as attachment or sending a reply failed.</summary>
+    WebView
 }
 
 /// <summary>Failure details without sensitive document URLs or native error text.</summary>
