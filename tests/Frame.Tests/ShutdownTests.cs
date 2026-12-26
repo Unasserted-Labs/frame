@@ -67,6 +67,21 @@ public sealed class ShutdownTests
     }
 
     [Fact]
+    public void LaterDeadlinePreservesEarlierCallbackFailure()
+    {
+        var app = new FrameApp(new Backend()) { ShutdownTimeout = TimeSpan.FromSeconds(1) };
+        var failure = new IOException("Flush failed");
+        var error = Assert.Throws<AggregateException>(() => app.Run(ui =>
+        {
+            ui.OnShutdown(_ => throw failure);
+            ui.OnShutdown(async token => await Task.Delay(TimeSpan.FromSeconds(10), token));
+            ui.Exit();
+        }));
+        Assert.Same(failure, Assert.Single(error.InnerExceptions));
+        Assert.True(app.ShutdownTimedOut);
+    }
+
+    [Fact]
     public void ShutdownRequiresABoundedBudgetAndRegistrationOnTheDispatcher()
     {
         var app = new FrameApp(new Backend());

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace Frame;
@@ -25,13 +26,14 @@ public sealed partial class FrameApp
         }
     }
 
-    /// <summary>True if Run stopped waiting for cleanup and reported a nonzero exit code.</summary>
+    /// <summary>True if Run stopped waiting for cleanup, including when it also reports callback errors.</summary>
     public bool ShutdownTimedOut { get; private set; }
 
     /// <summary>
     /// Register on the dispatcher. After all bridge handlers finish, callbacks run in registration
     /// order on a worker before the host stops. The dispatcher is no longer available. Observe
     /// the supplied deadline token. A timeout can prevent later callbacks from starting.
+    /// Run throws an AggregateException for failures recorded before completion or timeout.
     /// </summary>
     public void OnShutdown(Func<CancellationToken, ValueTask> cleanup)
     {
@@ -52,18 +54,18 @@ public sealed partial class FrameApp
         shutdownHandlers = null;
         if (handlers == null && pending.IsCompletedSuccessfully) return;
 
+        // Keep failures outside the worker so that a later hung callback cannot hide them.
+        var errors = new ConcurrentQueue<Exception>();
         var deadline = new CancellationTokenSource();
         var cleanup = handlers == null ? pending : Task.Run(async () =>
         {
             await pending.WaitAsync(deadline.Token).ConfigureAwait(false);
-            List<Exception>? errors = null;
             foreach (var handler in handlers)
             {
                 deadline.Token.ThrowIfCancellationRequested();
                 try { await handler(deadline.Token).ConfigureAwait(false); }
-                catch (Exception ex) { (errors ??= []).Add(ex); }
+                catch (Exception ex) when (!deadline.IsCancellationRequested) { errors.Enqueue(ex); }
             }
-            if (errors != null) throw new AggregateException("FRAME shutdown callbacks failed.", errors);
         });
 
         try { cleanup.WaitAsync(shutdownTimeout).GetAwaiter().GetResult(); }
@@ -76,6 +78,7 @@ public sealed partial class FrameApp
             _ = CancelLateCleanupAsync(deadline, cleanup);
         }
         finally { if (!ShutdownTimedOut) deadline.Dispose(); }
+        if (!errors.IsEmpty) throw new AggregateException("FRAME shutdown callbacks failed.", errors);
     }
 
     private static async Task CancelLateCleanupAsync(CancellationTokenSource deadline, Task cleanup)

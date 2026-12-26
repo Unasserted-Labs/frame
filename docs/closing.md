@@ -62,9 +62,24 @@ return code;
 ```
 
 - Callbacks run once, in registration order, on a worker after bridge handlers finish. The dispatcher is already closed. Do not post UI work or await a response from the page. For a normal window-driven exit, `RunDesktop` and `RunDesktopParallel` call `StopAsync` and dispose the host afterwards. An external host stop may have started earlier.
-- One budget covers the entire drain and all callbacks. Set `ShutdownTimeout` before `Run` to a positive finite duration from one millisecond through `int.MaxValue` milliseconds. Five seconds is the default. On expiry, FRAME signals the deadline token, skips unstarted callbacks, sets `ShutdownTimedOut` and returns a nonzero exit code. A callback failure before the deadline allows later callbacks to run and surfaces as an `AggregateException`.
+- One budget covers the entire drain and all callbacks. Set `ShutdownTimeout` before `Run` to a positive finite duration from one millisecond through `int.MaxValue` milliseconds. Five seconds is the default. On expiry, FRAME signals the deadline token, skips unstarted callbacks and sets `ShutdownTimedOut`. A timeout alone produces a nonzero exit code. If a callback throws, FRAME still attempts the remaining callbacks within the budget and throws an `AggregateException` for the failures already recorded. If a later callback times out, the earlier failures still surface and `ShutdownTimedOut` is true. The caller cannot observe exceptions from work that continues after the deadline through `Run`.
 - FRAME can only wait for work it knows about. Await work in the registered handler or use `OnShutdown` to stop and await application-owned tasks. The bridge request token is cancelled when the window closes. Use a separate bounded token for any final write that must continue after cancellation. No forced exit or timeout guarantees persistence. Uncooperative work may outlive the host.
 - Closing a window while the app keeps running still cancels its requests immediately. A veto leaves the workers running. Lifetime cancellation and loss of the owner bypass vetoes and still allow bounded cleanup when the managed loop can unwind.
+
+### Detect incomplete work
+
+Waiting for a bridge handler to finish says nothing about whether its business operation succeeded. A cancelled request has no page waiting for an error reply. Record any failed rollback in application state and validate it during shutdown if it should fail the process. For example, an application with a durable reservation journal could register the following callback.
+
+```csharp
+ui.OnShutdown(async deadline =>
+{
+    await reservations.FlushAsync(deadline);
+    if (reservations.HasPendingRollbacks)
+        throw new InvalidOperationException("Some reservations still need recovery.");
+});
+```
+
+On the next start, check the same journal for pending work. A forced termination can skip every callback.
 
 ## Multiple renderer processes
 
