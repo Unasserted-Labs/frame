@@ -1,0 +1,87 @@
+namespace Frame.Tests;
+
+public sealed class ShutdownTests
+{
+    [Fact]
+    public void ShutdownRunsOnlyAfterExitIsAcceptedAndInRegistrationOrder()
+    {
+        var backend = new Backend();
+        var app = new FrameApp(backend);
+        List<int> order = [];
+        var result = app.Run(ui =>
+        {
+            var veto = true;
+            ui.Quitting += (_, args) => args.Cancel = veto;
+            ui.OnShutdown(async ct =>
+            {
+                Assert.False(ui.CheckAccess);
+                await Task.Delay(10, ct);
+                order.Add(1);
+            });
+            ui.OnShutdown(_ => { order.Add(2); return ValueTask.CompletedTask; });
+            ui.Exit();
+            Assert.Empty(order);
+            Assert.Equal(0, backend.Stops);
+            veto = false;
+            backend.UserQuit();
+        });
+        Assert.Equal(0, result);
+        Assert.Equal([1, 2], order);
+        Assert.Equal(1, backend.Stops);
+    }
+
+    [Fact]
+    public async Task DeadlineCancelsCleanupAndReportsIncompleteShutdown()
+    {
+        var app = new FrameApp(new Backend()) { ShutdownTimeout = TimeSpan.FromSeconds(1) };
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = app.Run(ui =>
+        {
+            ui.OnShutdown(async token =>
+            {
+                try { await Task.Delay(TimeSpan.FromSeconds(10), token); }
+                catch (OperationCanceledException) { cancelled.TrySetResult(); }
+            });
+            ui.Exit();
+        });
+
+        Assert.Equal(1, result);
+        Assert.True(app.ShutdownTimedOut);
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void CallbackFailureIsReportedAfterRemainingCleanup()
+    {
+        var app = new FrameApp(new Backend());
+        bool finished = false;
+        var error = Assert.Throws<AggregateException>(() => app.Run(ui =>
+        {
+            ui.OnShutdown(_ => throw new TimeoutException("Application failure"));
+            ui.OnShutdown(_ => { finished = true; return ValueTask.CompletedTask; });
+            ui.Exit();
+        }));
+        Assert.IsType<TimeoutException>(Assert.Single(error.InnerExceptions));
+        Assert.True(finished);
+        Assert.False(app.ShutdownTimedOut);
+    }
+
+    [Fact]
+    public void ShutdownRequiresABoundedBudgetAndRegistrationOnTheDispatcher()
+    {
+        var app = new FrameApp(new Backend());
+        Assert.Throws<InvalidOperationException>(() => app.OnShutdown(_ => ValueTask.CompletedTask));
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.ShutdownTimeout = TimeSpan.Zero);
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.ShutdownTimeout = Timeout.InfiniteTimeSpan);
+        app.Run(ui =>
+        {
+            Assert.Throws<InvalidOperationException>(() => ui.ShutdownTimeout = TimeSpan.FromSeconds(10));
+            Assert.Throws<ArgumentNullException>(() => ui.OnShutdown(null!));
+            ui.Exit();
+            Assert.Throws<ObjectDisposedException>(() => ui.OnShutdown(_ => ValueTask.CompletedTask));
+        });
+        using var session = new DesktopSession("Frame.Tests", true);
+        Assert.True(session.RendererExitTimeout > app.ShutdownTimeout);
+        Assert.Throws<ArgumentOutOfRangeException>(() => session.RendererExitTimeout = TimeSpan.Zero);
+    }
+}

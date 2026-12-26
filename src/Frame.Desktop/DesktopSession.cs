@@ -16,6 +16,23 @@ public sealed partial class DesktopSession : IDisposable
     public Func<string>? CompactLaunch { get; set; }
     /// <summary>Keep compact views separate when they outlive a dismissal.</summary>
     public bool SeparateCompactWindow { get; set; }
+    private int rendererExitMilliseconds = 8000;
+
+    /// <summary>
+    /// Shared grace period after signalling all children to exit. Allow enough time for their
+    /// FrameApp.ShutdownTimeout and process teardown. Defaults to eight seconds.
+    /// </summary>
+    public TimeSpan RendererExitTimeout
+    {
+        get => TimeSpan.FromMilliseconds(rendererExitMilliseconds);
+        set
+        {
+            if (value.TotalMilliseconds is < 1 or > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(value));
+            rendererExitMilliseconds = (int)Math.Ceiling(value.TotalMilliseconds);
+        }
+    }
+
     private Process? prepared;
     private readonly string id;
     private readonly Dictionary<string, Process> windows = [];
@@ -292,18 +309,28 @@ public sealed partial class DesktopSession : IDisposable
         app.Post(app.Stop);
     }
 
-    private void Close(Process child)
+    private void SignalExit(Process child)
     {
         channels.Remove(child, out var channel);
         channel?.Dispose();
+        try { child.StandardInput.Close(); }
+        catch (Exception error) when (error is IOException or InvalidOperationException) { }
+    }
+
+    private static void WaitForChild(Process child, int milliseconds)
+    {
         try
         {
-            try { child.StandardInput.Close(); }
-            catch (IOException) { }
-            if (!child.WaitForExit(3000)) { child.Kill(); child.WaitForExit(3000); }
+            if (!child.WaitForExit(milliseconds)) { child.Kill(); child.WaitForExit(3000); }
         }
         catch (InvalidOperationException) { }
         finally { child.Dispose(); }
+    }
+
+    private void Close(Process child)
+    {
+        SignalExit(child);
+        WaitForChild(child, rendererExitMilliseconds);
     }
 
     /// <summary>Force shutdown without consulting renderers. For user-initiated quit call RequestQuitAsync first.</summary>
@@ -320,7 +347,12 @@ public sealed partial class DesktopSession : IDisposable
             deferred.Clear();
         }
         tray?.Dispose();
-        foreach (var child in remaining) Close(child);
+        // Let all renderers drain concurrently, including retained tools. A stalled
+        // renderer cannot multiply the grace period by the number of windows.
+        foreach (var child in remaining) SignalExit(child);
+        var deadline = Environment.TickCount64 + rendererExitMilliseconds;
+        foreach (var child in remaining)
+            WaitForChild(child, (int)Math.Max(0, deadline - Environment.TickCount64));
         if (lease != null)
         {
             lease.Dispose();

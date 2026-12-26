@@ -63,7 +63,7 @@ A failed `invoke` rejects with a `FrameError` and a stable `code`. FRAME keeps .
 | `timeout`, `cancelled` | Deadline elapsed, caller aborted or document changed |
 | `handler_failed` | Application code failed or could not produce the response |
 
-Commands have case-sensitive names of 1–64 ASCII letters or digits. Each page may have up to 32 pending requests. Typed work is also bounded to 32 active handlers per window, including cancelled work until the handler exits. The default deadline is 30 seconds. Supply an integer from 1 through 120,000 milliseconds to override it. Cancellation is cooperative and does not roll back side effects. Use idempotent operations when a retry can change state.
+Commands have case-sensitive names of 1–64 ASCII letters or digits. Each page may have up to 32 pending requests. Typed work is also bounded to 32 active handlers per window, including cancelled work until the handler exits. The default deadline is 30 seconds. Supply an integer from 1 through 120,000 milliseconds to override it. Cancellation is cooperative and does not roll back side effects. At application exit, FRAME [waits for handlers to finish](closing.md#graceful-asynchronous-shutdown) within a shared deadline. Use idempotent operations when a retry can change state.
 
 The entire typed request envelope fits in 65,536 UTF-16 code units and 32 levels of JSON nesting. Responses are limited to 65,536 encoded UTF-8 bytes. Use an application-owned endpoint for large transfers or streaming. Input is validated before dispatch. Malformed envelopes, untrusted senders and replayed sequence numbers receive no reply. A new navigation, document commit or window close invalidates outstanding work. A late callback cannot deliver its result to a replacement document.
 

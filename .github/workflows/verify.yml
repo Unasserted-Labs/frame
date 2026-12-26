@@ -73,6 +73,7 @@ jobs:
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --session
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --shutdown
       - name: Isolate WebView2 renderer exits and profile creation failures
         if: runner.os == 'Windows'
         run: |
@@ -216,8 +217,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 14c139e3504de6373ec2689e2b8e123b6bedfebd
+          ref: 61f5bd07b1316657deed502d3e4a27004114fe2a
           path: artifacts/control
+      - uses: actions/checkout@v4
+        if: runner.os == 'macOS'
+        with:
+          ref: 14c139e3504de6373ec2689e2b8e123b6bedfebd
+          path: artifacts/dev10
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -230,6 +236,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install psutil==7.2.2
+          python benchmarks/test_compare.py
           run=()
           exe=Background.exe
           rid=win-x64
@@ -249,6 +256,17 @@ jobs:
             "${run[@]}" python benchmarks/soak.py "artifacts/after/$exe" > artifacts/soak.ndjson
             tail -1 artifacts/soak.ndjson
           fi
+      - name: Verify AppKit and WebKit stages and isolate macOS launch variance
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          python benchmarks/check_macos.py artifacts/compare.ndjson
+          dotnet publish artifacts/dev10/samples/Background -r osx-arm64 -c Release --self-contained false -o artifacts/original
+          # Single-open, untraced checks on the same runner. Each launch still uses a new process.
+          python benchmarks/compare.py artifacts/original/Background artifacts/after/Background --pairs 6 --cycles 1 --idle 0.1 --first ${{ matrix.first }} > artifacts/dev10.ndjson
+          tail -1 artifacts/dev10.ndjson
+          python benchmarks/compare.py artifacts/after/Background artifacts/after/Background --pairs 4 --cycles 1 --idle 0.1 --first ${{ matrix.first }} > artifacts/identical.ndjson
+          tail -1 artifacts/identical.ndjson
       - name: Compare immediate destruction, expiry and retained reopen
         shell: bash
         run: |
@@ -269,6 +287,8 @@ jobs:
           name: frame-comparison-${{ runner.os }}-${{ matrix.first }}-first
           path: |
             artifacts/compare.ndjson
+            artifacts/dev10.ndjson
+            artifacts/identical.ndjson
             artifacts/retention.ndjson
             artifacts/soak.ndjson
           if-no-files-found: error

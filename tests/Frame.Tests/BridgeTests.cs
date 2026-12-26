@@ -198,4 +198,81 @@ public class BridgeTests
             Assert.Equal(action == "navigation" ? 3 : 1, backend.View.Sent.Count);
         });
     }
+
+    [Theory]
+    [InlineData("close")]
+    [InlineData("exit")]
+    [InlineData("reload")]
+    [InlineData("timeout")]
+    [InlineData("lifetime")]
+    public void ShutdownWaitsForWorkersAfterTheirDocumentIsGone(string action)
+    {
+        var backend = new Dispatcher();
+        using var lifetime = new CancellationTokenSource();
+        bool started = false, saved = false, finished = false;
+        var app = new FrameApp(backend);
+        var code = app.Run(ui =>
+        {
+            var window = ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
+                BridgeJson.Default.String, async (_, ct) =>
+                {
+                    ui.Post(() => started = true);
+                    try { await Task.Delay(Timeout.Infinite, ct); }
+                    finally
+                    {
+                        await Task.Delay(40);
+                        saved = true;
+                    }
+                    return "ignored";
+                }));
+            ui.OnShutdown(_ =>
+            {
+                finished = saved && window.IsClosed && !ui.CheckAccess && !ui.Post(() => { });
+                return ValueTask.CompletedTask;
+            });
+            backend.Send(backend.Load(), 1, 1, timeoutMs: action == "timeout" ? 250 : 5000);
+            backend.DrainUntil(() => started);
+            switch (action)
+            {
+                case "close": window.Close(); break;
+                case "exit": ui.Exit(); break;
+                case "reload": backend.Load(); break;
+                case "timeout": Assert.Equal("timeout", backend.Reply(1).GetProperty("error").GetString()); break;
+                case "lifetime": lifetime.Cancel(); break;
+            }
+        }, lifetime.Token);
+        Assert.Equal(0, code);
+        Assert.True(finished);
+        Assert.False(app.ShutdownTimedOut);
+    }
+
+    [Fact]
+    public void NonCooperativeCommandCannotBlockExitOrRaceTheNextCleanupStep()
+    {
+        var backend = new Dispatcher();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var app = new FrameApp(backend) { ShutdownTimeout = TimeSpan.FromMilliseconds(100) };
+        bool started = false, cleanup = false;
+        try
+        {
+            var code = app.Run(ui =>
+            {
+                ui.OnShutdown(_ => { cleanup = true; return ValueTask.CompletedTask; });
+                ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
+                    BridgeJson.Default.String, async (_, _) =>
+                    {
+                        ui.Post(() => started = true);
+                        await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        return "late";
+                    }));
+                backend.Send(backend.Load(), 1, 1);
+                backend.DrainUntil(() => started);
+            });
+            Assert.Equal(1, code);
+            Assert.True(app.ShutdownTimedOut);
+            Assert.False(cleanup);
+            Assert.Single(backend.View.Sent);
+        }
+        finally { release.TrySetResult(); }
+    }
 }

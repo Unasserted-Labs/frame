@@ -34,6 +34,8 @@ internal static class SessionProbe
                 File.Exists(main + ".closed") || File.Exists(tool + ".closed"))
                 throw new InvalidOperationException("Expected two approvals before teardown.");
             session.Dispose();
+            if (!File.Exists(main + ".flushed") || !File.Exists(tool + ".flushed"))
+                throw new InvalidOperationException("Renderer was terminated during cleanup.");
             if (!File.Exists(main + ".closed") || !File.Exists(tool + ".closed"))
                 throw new InvalidOperationException("Owner shutdown did not release both renderers.");
             Console.WriteLine("Renderer requested session quit. Both approved and exited.");
@@ -79,6 +81,12 @@ internal static class SessionProbe
                     else { request.Cancel = true; ui.Post(ui.Exit); }
                 }
             };
+            // A session must give both renderers their normal cleanup budget.
+            ui.OnShutdown(async token =>
+            {
+                await Task.Delay(3250, token);
+                await File.WriteAllTextAsync(path + ".flushed", "ok", token);
+            });
             DesktopSession.WatchOwner(ui, window);
             File.WriteAllText(path, "");
             if (!tool) _ = Task.Run(() =>

@@ -3,8 +3,10 @@
 #import <WebKit/WebKit.h>
 #import <dispatch/dispatch.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "frame.h"
 #import "macos-notifications.h"
 
@@ -18,6 +20,20 @@ static void *context;
 static BOOL notificationsEnabled;
 static uint64_t generation;
 static _Atomic(uint64_t) running;
+
+// Window zero measures AppKit setup from frame_run. Each WebView has its own
+// clock from frame_open through the first accepted message. No URLs or payloads.
+static uint64_t startTrace(void) {
+    const char *enabled = getenv("FRAME_TRACE_STARTUP");
+    return enabled && !strcmp(enabled, "1") ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+}
+
+static void traceStartup(uint64_t start, uint64_t key, const char *stage) {
+    if (!start) return;
+    double ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6;
+    fprintf(stderr, "FRAME %s %llu %s %.3f ms\n", key ? "WKWebView" : "AppKit",
+            (unsigned long long)key, stage, ms);
+}
 
 static NSString *string(const char *s) { return s ? [NSString stringWithUTF8String:s] : nil; }
 static int emit(uint64_t key, int event, NSURL *url, NSString *data) {
@@ -87,6 +103,7 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
 
 @interface FRSurface : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property(nonatomic) uint64_t key;
+@property(nonatomic) uint64_t traceStart;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *source, *approved;
@@ -107,8 +124,10 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
 - (void)show {
     if ([_window isKindOfClass:FRWebFlyout.class]) [(FRWebFlyout *)_window place];
     if (_window.miniaturized) [_window deminiaturize:nil];
-    if (@available(macOS 14.0, *)) [NSApp activate];
-    else [NSApp activateIgnoringOtherApps:YES];
+    if (!NSApp.active) {
+        if (@available(macOS 14.0, *)) [NSApp activate];
+        else [NSApp activateIgnoringOtherApps:YES];
+    }
     [_window makeKeyAndOrderFront:nil];
     if (_web) [_window makeFirstResponder:_web];
     [self visibility:YES];
@@ -147,8 +166,12 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
 
 - (BOOL)authorize:(NSURL *)url repeatedAnchor:(BOOL)repeat {
     int event = repeat ? FRAME_CHECK_DOCUMENT : FRAME_NAVIGATING;
-    BOOL allowed = self.live && localURL(url, _source) &&
-        emit(_key, event, url, nil) == 1 && self.live;
+    BOOL allowed = self.live && localURL(url, _source);
+    if (allowed) {
+        traceStartup(_traceStart, _key, "document-check");
+        allowed = emit(_key, event, url, nil) == 1 && self.live;
+        traceStartup(_traceStart, _key, "document-checked");
+    }
     if (!repeat) _approved = allowed ? url : nil;
     return allowed;
 }
@@ -163,6 +186,7 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
                     emit(_key, FRAME_POPUP, target, nil);
             } else if (action.targetFrame.mainFrame &&
                        [self authorize:target repeatedAnchor:_ready && repeatsAnchor(view, action)]) {
+                traceStartup(_traceStart, _key, "navigation");
                 policy = WKNavigationActionPolicyAllow;
             }
         }
@@ -199,6 +223,7 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
     if (!self.live) return;
     _ready = NO;
     _commit = navigation;
+    traceStartup(_traceStart, _key, "commit");
     emit(_key, FRAME_LOADING, view.URL, nil);
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
@@ -206,6 +231,7 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
     _commit = nil;
     if (!localURL(view.URL, _source)) return;
     _ready = YES;
+    traceStartup(_traceStart, _key, "finished");
     emit(_key, FRAME_LOADED, view.URL, nil);
 }
 - (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -243,6 +269,10 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
     NSURL *sender = message.frameInfo.request.URL;
     if (!payload.length || payload.length > 65536 || !localURL(sender, _source) ||
         !localURL(_web.URL, _source) || [payload rangeOfString:@"\0"].location != NSNotFound) return;
+    if (_traceStart) {
+        traceStartup(_traceStart, _key, "first-message");
+        _traceStart = 0;
+    }
     emit(_key, FRAME_MESSAGE, sender, payload);
 }
 @end
@@ -278,6 +308,7 @@ static void installMenu(NSString *name) {
 
 int frame_run(void *ctx, frame_callback fn, const char *app_name, int notifications) {
     if (!NSThread.isMainThread || !fn || callback) return 0;
+    uint64_t start = startTrace();
     @autoreleasepool {
         int ok = 0;
         FRApplicationDelegate *delegate __attribute__((objc_precise_lifetime)) = [FRApplicationDelegate new];
@@ -285,9 +316,12 @@ int frame_run(void *ctx, frame_callback fn, const char *app_name, int notificati
             NSString *name = string(app_name);
             if (!name.length) return 0;
             [NSApplication sharedApplication];
-            [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+            if ([NSApp activationPolicy] != NSApplicationActivationPolicyRegular)
+                [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
             NSApp.delegate = delegate;
+            traceStartup(start, 0, "application");
             installMenu(name);
+            traceStartup(start, 0, "menu");
             windows = [NSMutableDictionary dictionary];
             callback = fn;
             context = ctx;
@@ -295,7 +329,9 @@ int frame_run(void *ctx, frame_callback fn, const char *app_name, int notificati
             uint64_t token = ++generation;
             running = token;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (running == token) emit(0, FRAME_STARTED, nil, nil);
+                if (running != token) return;
+                traceStartup(start, 0, "started");
+                emit(0, FRAME_STARTED, nil, nil);
             });
             [NSApp run];
             ok = 1;
@@ -350,9 +386,11 @@ static FRSurface *createSurface(uint64_t key, NSString *title, int width, int he
     FRSurface *s = [FRSurface new];
     s.key = key;
     NSRect rect = NSMakeRect(0, 0, width, height);
+    // Allocate the WindowServer backing on first show, after the content,
+    // placement and (for web windows) initial load request are in place.
     if (flyout) {
         FRWebFlyout *panel = [[FRWebFlyout alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless
-            backing:NSBackingStoreBuffered defer:NO];
+            backing:NSBackingStoreBuffered defer:YES];
         panel.level = NSPopUpMenuWindowLevel;
         panel.hidesOnDeactivate = NO;
         panel.excludedFromWindowsMenu = YES;
@@ -360,12 +398,11 @@ static FRSurface *createSurface(uint64_t key, NSString *title, int width, int he
             NSWindowCollectionBehaviorFullScreenAuxiliary;
         s.window = panel;
     } else s.window = [[FRWindow alloc] initWithContentRect:rect styleMask:style
-        backing:NSBackingStoreBuffered defer:NO];
+        backing:NSBackingStoreBuffered defer:YES];
     if (!s.window) return nil;
     s.window.releasedWhenClosed = NO;
     s.window.title = title;
     s.window.delegate = s;
-    [s.window center];
     windows[@(key)] = s;
     return s;
 }
@@ -373,23 +410,17 @@ static FRSurface *createSurface(uint64_t key, NSString *title, int width, int he
 int frame_open(uint64_t key, const frame_options *o) {
     if (!NSThread.isMainThread || !o || !o->source || o->width < o->min_width ||
         o->height < o->min_height || o->min_width < 1 || o->min_height < 1) return 0;
+    uint64_t start = startTrace();
     FRSurface *s = nil;
     @try {
         NSURL *url = [NSURL URLWithString:string(o->source)];
         if (!localURL(url, nil)) return 0;
         s = createSurface(key, string(o->title), o->width, o->height, o->borderless != 0, o->flyout != 0);
         if (!s) return 0;
+        s.traceStart = start;
+        traceStartup(start, key, "created");
         s.source = url;
         s.window.contentMinSize = NSMakeSize(o->min_width, o->min_height);
-        CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
-        if (o->flyout) {
-            ((FRWebFlyout *)s.window).anchor = NSMakeRect(o->x, top - o->anchor_bottom,
-                (CGFloat)o->anchor_right - o->x, (CGFloat)o->anchor_bottom - o->y);
-        } else if (o->positioned) [s.window setFrameTopLeftPoint:NSMakePoint(o->x, top - o->y)];
-        if (o->icon) {
-            NSImage *icon = [[NSImage alloc] initWithContentsOfFile:string(o->icon)];
-            if (icon) NSApp.applicationIconImage = icon;
-        }
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         if (o->ephemeral) {
             if (!ephemeralStore) ephemeralStore = WKWebsiteDataStore.nonPersistentDataStore;
@@ -397,18 +428,34 @@ int frame_open(uint64_t key, const frame_options *o) {
         } else config.websiteDataStore = WKWebsiteDataStore.defaultDataStore;
         config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
         config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
+        [config.userContentController addScriptMessageHandler:s name:@"frame"];
         s.web = [[WKWebView alloc] initWithFrame:s.window.contentView.bounds configuration:config];
         if (!s.web) { [s dispose]; return 0; }
+        traceStartup(start, key, "webkit-ready");
         s.web.navigationDelegate = s;
         s.web.UIDelegate = s;
-        [s.web.configuration.userContentController addScriptMessageHandler:s name:@"frame"];
         if (o->user_agent) s.web.customUserAgent = string(o->user_agent);
         s.window.contentView = s.web;
+        traceStartup(start, key, "navigate");
         WKNavigation *load = url.isFileURL
             ? [s.web loadFileURL:url allowingReadAccessToURL:url.URLByDeletingLastPathComponent]
             : [s.web loadRequest:[NSURLRequest requestWithURL:url]];
         if (!load) { [s dispose]; return 0; }
+        traceStartup(start, key, "requested");
+        // Let WebKit start while AppKit positions the window and reads the icon.
+        if (o->flyout || o->positioned) {
+            CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+            if (o->flyout) {
+                ((FRWebFlyout *)s.window).anchor = NSMakeRect(o->x, top - o->anchor_bottom,
+                    (CGFloat)o->anchor_right - o->x, (CGFloat)o->anchor_bottom - o->y);
+            } else [s.window setFrameTopLeftPoint:NSMakePoint(o->x, top - o->y)];
+        } else [s.window center];
+        if (o->icon) {
+            NSImage *icon = [[NSImage alloc] initWithContentsOfFile:string(o->icon)];
+            if (icon) NSApp.applicationIconImage = icon;
+        }
         [s show];
+        traceStartup(start, key, "mapped");
         return 1;
     } @catch (NSException *error) { [s dispose]; return 0; }
 }
@@ -420,6 +467,7 @@ int frame_panel(uint64_t key, const char *title, const char *text, const char *a
         s = createSurface(key, string(title), 380, 150, NO, NO);
         if (!s) return 0;
         s.window.contentMinSize = NSMakeSize(320, 140);
+        [s.window center];
         NSView *box = s.window.contentView;
         NSTextField *label = [NSTextField wrappingLabelWithString:string(text)];
         NSButton *button = [NSButton buttonWithTitle:string(action) target:s action:@selector(press:)];

@@ -30,22 +30,34 @@ import psutil
 MEMORY = {'win32': 'private', 'darwin': 'rss', 'linux': 'pss'}[sys.platform]
 # Only copy known numeric host markers into the results. Stderr can contain
 # unrelated application messages, URLs or credentials.
+TRACE_STAGES = {
+    'AppKit': {'application', 'menu', 'started'},
+    'WKWebView': {'created', 'webkit-ready', 'navigate', 'requested', 'mapped', 'document-check',
+                  'document-checked', 'navigation', 'commit', 'finished', 'first-message'},
+    'GTK': {'webkit-ready', 'created', 'mapped', 'navigation', 'commit', 'finished', 'first-message'},
+    'WebView2': {'created', 'mapped', 'environment-start', 'environment-ready', 'controller-ready',
+                 'navigate', 'navigation', 'document-check', 'document-checked', 'commit', 'finished',
+                 'first-message'},
+}
 TRACE = re.compile(
-    rb'FRAME (GTK|WebView2) ([1-9][0-9]{0,19}) '
-    rb'(webkit-ready|created|mapped|environment-start|environment-ready|controller-ready|'
-    rb'navigate|navigation|document-check|document-checked|commit|finished|first-message) '
-    rb'([0-9]{1,15}[.,][0-9]+) ms')
+    rb'FRAME (GTK|WebView2|AppKit|WKWebView) (0|[1-9][0-9]{0,19}) '
+    rb'([a-z-]{1,32}) ([0-9]{1,15}[.,][0-9]{1,9}) ms')
 
 
 def read_trace(stream, markers):
     with stream:
         for line in stream:
             match = TRACE.fullmatch(line.strip())
-            if match:
-                engine, window, stage, elapsed = match.groups()
-                # Background creates one WebView per cycle, numbered from one.
-                markers.append(dict(engine=engine.decode(), window=int(window), cycle=int(window) - 1,
-                                    stage=stage.decode(), elapsed_ms=float(elapsed.replace(b',', b'.'))))
+            if not match:
+                continue
+            engine, window, stage, elapsed = match.groups()
+            engine, window, stage = engine.decode(), int(window), stage.decode()
+            if stage not in TRACE_STAGES[engine] or (window == 0) != (engine == 'AppKit'):
+                continue
+            # AppKit startup happens once per process, before any open cycle.
+            # Background creates one WebView per cycle, numbered from one.
+            markers.append(dict(engine=engine, window=window, cycle=window - 1 if window else None,
+                                stage=stage, elapsed_ms=float(elapsed.replace(b',', b'.'))))
 
 
 def launch_orders(pairs, seed, first):

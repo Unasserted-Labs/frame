@@ -43,6 +43,29 @@ FRAME ignores nested close and quit requests during a decision. If a handler thr
 
 The cancellation token passed to `Run`, loss of a desktop session owner and unhandled window failure are forced shutdown paths. Retention expiry and `ReleaseRetainedWindows()` can reclaim a dismissed view without another prompt. Protect a dirty view at dismissal and keep recoverable drafts outside the browser process. The hooks cannot prevent forced termination by the operating system.
 
+## Graceful asynchronous shutdown
+
+The synchronous `Closing` and `Quitting` hooks decide whether to proceed. Use them for anything that might keep a window open. Once the application loop exits, FRAME stops accepting UI work and cancels outstanding bridge requests. It then waits for `BindAsync` handlers to return, including handlers from closed or reloaded views. This includes awaited cleanup in a handler's `finally` block. A background application still exits only when its loop stops.
+
+Register optional application cleanup on the dispatcher. In this example the application supplies an asynchronous `FlushAsync` method and the opening code.
+
+```csharp
+var app = FrameDesktop.Create("Monitor");
+app.ShutdownTimeout = TimeSpan.FromSeconds(5);
+int code = web.RunDesktopParallel(app, ui =>
+{
+    ui.OnShutdown(async deadline => await monitor.FlushAsync(deadline));
+    OpenMonitor(ui);
+});
+if (app.ShutdownTimedOut) LogIncompleteShutdown();
+return code;
+```
+
+- Callbacks run once, in registration order, on a worker after bridge handlers finish. The dispatcher is already closed. Do not post UI work or await a response from the page. For a normal window-driven exit, `RunDesktop` and `RunDesktopParallel` call `StopAsync` and dispose the host afterwards. An external host stop may have started earlier.
+- One budget covers the entire drain and all callbacks. Set `ShutdownTimeout` before `Run` to a positive finite duration from one millisecond through `int.MaxValue` milliseconds. Five seconds is the default. On expiry, FRAME signals the deadline token, skips unstarted callbacks, sets `ShutdownTimedOut` and returns a nonzero exit code. A callback failure before the deadline allows later callbacks to run and surfaces as an `AggregateException`.
+- FRAME can only wait for work it knows about. Await work in the registered handler or use `OnShutdown` to stop and await application-owned tasks. The bridge request token is cancelled when the window closes. Use a separate bounded token for any final write that must continue after cancellation. No forced exit or timeout guarantees persistence. Uncooperative work may outlive the host.
+- Closing a window while the app keeps running still cancels its requests immediately. A veto leaves the workers running. Lifetime cancellation and loss of the owner bypass vetoes and still allow bounded cleanup when the managed loop can unwind.
+
 ## Multiple renderer processes
 
 Use `DesktopSession` when the tray belongs to a separate owner process. Start it with a nonblocking stop callback. In each renderer, read the private launch line, open the window, then call `DesktopSession.WatchOwner(ui, window)` once on the dispatcher. Keep the owner and its renderers on the same version.
@@ -52,3 +75,5 @@ The built-in tray Quit command, Command-Q in a watched renderer, and `ui.Exit()`
 Each renderer runs its normal `Quitting` and `Closing` checks. All must agree within five seconds. A missing watcher, a timeout, a veto or a change of participants cancels the request. The owner checks that approvals are still current without running the handlers twice. Opening a window invalidates a prior vote automatically. Call `ui.InvalidateQuit()` on the dispatcher if application state changes while peers are deciding. A final approval is a commitment to shut down. Keep recoverable state outside the view.
 
 For asynchronous confirmation, cancel synchronously, finish the work and post `ui.Exit` when ready to recheck. The session coalesces concurrent owner calls and remembers a renderer retry during a veto. FRAME supplies no confirmation dialog or save policy. Forced disposal and loss of the owner's input stream still bypass consent.
+
+Disposal signals all child processes before waiting for them to exit. `DesktopSession.RendererExitTimeout` is a shared grace period for the children, defaulting to eight seconds. Allow more time than the renderer's `ShutdownTimeout` for any additional service and process teardown. The owner may terminate a child that exceeds its budget. This is separate from the five-second vote before a user-initiated quit.
