@@ -2,6 +2,9 @@ using System.Net;
 using System.Text.Json.Serialization;
 using Frame;
 
+if (args.Contains("--no-runtime"))
+    return MissingRuntime.Check();
+
 // A real failed navigation followed by a successful one at exactly the same URL.
 // The replacement must deliver both concurrent calls to freshly authorized JS.
 var builder = WebApplication.CreateSlimBuilder();

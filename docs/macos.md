@@ -16,7 +16,7 @@ Callbacks execute on the managed pipe reader. Use `FrameApp.Post` for all change
 
 `WindowOptions.Storage` defaults to `WebStorage.Ephemeral`. These windows share a nonpersistent store within a running host. Set `WebStorage.Persistent` to use WebKit's default application store. Use a stable, unique bundle identifier for the application. Persistent storage is still origin-specific. A new loopback port is a different origin. Keep account data in the application's own authenticated backend.
 
-Notifications use UserNotifications and request authorization on first explicit use. The process needs an application bundle identity. An unbundled executable cannot rely on delivery. `TryNotify` returns false without an identity and true when queued. Authorization, Focus settings and system delivery policy still apply.
+Notifications use UserNotifications and request authorization on first explicit use. The process needs an application bundle identity. Check `Features.Notifications` before calling `FrameApp.Notify`. This feature is unavailable on unbundled command-line builds even if you requested notifications at startup. `TryNotify` returns false without an identity and true when queued. Authorization, Focus settings and system delivery policy still apply.
 
 ## Release checks
 

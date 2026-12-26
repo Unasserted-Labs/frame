@@ -7,7 +7,8 @@ namespace Frame;
 internal sealed class NativeDispatcher(Func<bool> wake)
 {
     private readonly Queue<Action> pending = [];
-    private bool accepting;
+    private bool accepting, wakePending;
+    private long submitted, dispatched;
 
     public void Start()
     {
@@ -28,35 +29,35 @@ internal sealed class NativeDispatcher(Func<bool> wake)
         ArgumentNullException.ThrowIfNull(action);
         lock (pending)
         {
-            if (!accepting || (pending.Count == 0 && !wake())) return false;
+            if (!accepting || (!wakePending && !wake())) return false;
+            wakePending = true;
             pending.Enqueue(action);
+            ++submitted;
             return true;
         }
     }
 
     public void Dispatch()
     {
-        // Snapshot one turn before calling out. A picker can pump a nested turn,
-        // and callbacks posted from a WebView event must leave that event first.
-        Action? first;
-        Action[]? rest = null;
+        // Remember where this turn ends. A modal picker can pump another turn,
+        // which must take older messages first to preserve document request order.
+        long boundary;
         lock (pending)
         {
-            if (!pending.TryDequeue(out first)) return;
-            // Most bridge calls are the only pending action. Avoid allocating an
-            // array on each round trip while keeping nested dispatch independent.
-            if (pending.Count > 0)
-            {
-                rest = pending.ToArray();
-                pending.Clear();
-            }
+            wakePending = false;
+            boundary = submitted;
         }
-        first();
-        if (rest == null) return;
-        foreach (var action in rest)
+
+        while (true)
         {
-            if (!accepting) break;
-            action();
+            Action next;
+            lock (pending)
+            {
+                if (!accepting || dispatched >= boundary) return;
+                next = pending.Dequeue();
+                ++dispatched;
+            }
+            next();
         }
     }
 }

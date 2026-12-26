@@ -1,6 +1,9 @@
 using Frame;
 
-var app = FrameDesktop.Create("FrameDemo");
+var bundleCheck = args.Contains("--check-bundle");
+var app = FrameDesktop.Create("FrameDemo", notifications: bundleCheck);
+if (bundleCheck && !app.Features.HasFlag(Features.Notifications))
+    throw new InvalidOperationException("The signed bundle does not expose its notification identity.");
 var page = new Uri(Path.Combine(AppContext.BaseDirectory, "index.html"));
 var verified = false;
 var smoke = args.Contains("--smoke");

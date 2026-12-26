@@ -519,7 +519,6 @@ void Loop::browser(const std::shared_ptr<Window>& window) {
         }).Get());
     if (FAILED(result)) {
         loading = false;
-        fail(window->id, "Check the Microsoft Edge WebView2 Runtime installation and app data folder.");
         throw result;
     }
 }
@@ -695,7 +694,12 @@ int openWindow(uint64_t id, const frame_options& o, const char* text, const char
             }
         }
         if (w->panel) panelControls(*w, text, action);
-        else loop->browser(w);
+        else {
+            // Keep the HWND alive until the managed failure handler chooses
+            // Retry or Close, even if creation failed before the COM callback.
+            try { loop->browser(w); }
+            catch (...) { fail(id, "Could not initialize the WebView2 runtime or profile."); }
+        }
         ShowWindow(hwnd, SW_SHOW);
         if (w->flyout) SetForegroundWindow(hwnd);
         w->visibility();

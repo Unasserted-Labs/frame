@@ -49,6 +49,10 @@ internal static partial class Host
     [LibraryImport(Dll, EntryPoint = "frame_free")]
     internal static partial void Free(nint text);
 
+    // Only AppKit requires a bundle identity before a request can be submitted.
+    [LibraryImport(Dll, EntryPoint = "frame_can_notify")]
+    internal static partial int MacCanNotify();
+
     [LibraryImport(Dll, EntryPoint = "frame_notify", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int Notify(string title, string message);
 

@@ -67,6 +67,27 @@ public class NativeDispatcherTests
     }
 
     [Fact]
+    public void ModalPickerDoesNotReorderAuthenticatedMessages()
+    {
+        var dispatcher = new NativeDispatcher(() => true);
+        dispatcher.Start();
+        List<int> received = [];
+        dispatcher.Post(() =>
+        {
+            received.Add(1);
+            dispatcher.Post(() => received.Add(3));
+            dispatcher.Dispatch();
+            Assert.Equal([1, 2, 3], received);
+            dispatcher.Post(() => received.Add(4));
+        });
+        dispatcher.Post(() => received.Add(2));
+        dispatcher.Dispatch();
+        Assert.Equal([1, 2, 3], received);
+        dispatcher.Dispatch();
+        Assert.Equal([1, 2, 3, 4], received);
+    }
+
+    [Fact]
     public void StoppingDuringANestedPickerDiscardsBothTurns()
     {
         var dispatcher = new NativeDispatcher(() => true);
@@ -74,10 +95,10 @@ public class NativeDispatcherTests
         void Unexpected() => Assert.Fail("Work ran after shutdown.");
         dispatcher.Post(() =>
         {
-            dispatcher.Post(dispatcher.Stop);
             dispatcher.Post(Unexpected);
             dispatcher.Dispatch();
         });
+        dispatcher.Post(dispatcher.Stop);
         dispatcher.Post(Unexpected);
         dispatcher.Dispatch();
         Assert.False(dispatcher.Post(Unexpected));

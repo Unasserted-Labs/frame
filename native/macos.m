@@ -496,6 +496,14 @@ char *frame_choose(uint64_t key, int folder) {
 
 void frame_free(char *value) { free(value); }
 
+// Capability checks can happen before frame_run and on worker threads.
+FRAME_API int frame_can_notify(void) {
+    @autoreleasepool {
+        @try { return frHasNotificationIdentity() ? 1 : 0; }
+        @catch (NSException *error) { return 0; }
+    }
+}
+
 int frame_notify(const char *title, const char *message) {
     if (!NSThread.isMainThread || !running || !notificationsEnabled || !title || !message) return 0;
     @try {

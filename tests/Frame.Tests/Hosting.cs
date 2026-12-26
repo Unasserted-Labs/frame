@@ -14,8 +14,8 @@ public class Hosting
     private sealed class Dispatcher : IDesktopBackend
     {
         private readonly BlockingCollection<Action> work = [];
-        public Features Features => Features.None;
-        public INativeWindow Create(WindowOptions options) => throw new NotSupportedException();
+        public Features Features => Features.Windows;
+        public INativeWindow Create(WindowOptions options) => new Native();
         public bool Post(Action action) { work.Add(action); return true; }
         public void Stop() => work.CompleteAdding();
         public int Run(Action started, bool background)
@@ -29,6 +29,29 @@ public class Hosting
             }
             return 0;
         }
+    }
+
+    [Fact]
+    public void UnresponsiveDocumentTimesOutOnItsOwningDispatcher()
+    {
+        var app = new FrameApp(new Dispatcher());
+        WindowFailure? observed = null;
+        var code = app.Run(ui =>
+        {
+            var options = new WindowOptions("Stalled", new("http://127.0.0.1:5001/"))
+            {
+                StartupTimeout = TimeSpan.FromMilliseconds(25)
+            };
+            ui.Open("test", options, window => window.Failed += failure =>
+            {
+                Assert.True(ui.CheckAccess);
+                observed = failure;
+                window.Close();
+                ui.Exit();
+            });
+        });
+        Assert.Equal(0, code);
+        Assert.Equal(WindowFailureKind.StartupTimeout, observed?.Kind);
     }
 
     private sealed class BrokenService : IHostedService

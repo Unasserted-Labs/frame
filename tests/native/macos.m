@@ -68,6 +68,7 @@ static int receiveEvent(void *ctx, uint64_t key, int event, const char *uri, con
 }
 
 int main(void) {
+    assert(frame_can_notify() == 0); // No bundle identity in this command-line test.
     assert(frame_run(NULL, receiveEvent, "FRAME", 0));
     assert(quitRequested && closed == 2);
     puts("AppKit tray, flyout, storage and quit checks passed");
