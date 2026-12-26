@@ -197,9 +197,12 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
         WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
         allow = webkit_response_policy_decision_is_mime_type_supported(response);
         if (allow && webkit_response_policy_decision_is_main_frame_main_resource(response)) {
-            // Recheck the final URI after redirects, before content can run.
-            const char *uri = webkit_uri_response_get_uri(webkit_response_policy_decision_get_response(response));
-            allow = uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
+            // Recheck the final URI after redirects. An error page must not
+            // inherit a document challenge simply because its URI is trusted.
+            WebKitURIResponse *resource = webkit_response_policy_decision_get_response(response);
+            const char *uri = webkit_uri_response_get_uri(resource);
+            allow = webkit_uri_response_get_status_code(resource) < 400 &&
+                    uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
         }
     }
     if (allow && find(id) && !stopping) webkit_policy_decision_use(decision);

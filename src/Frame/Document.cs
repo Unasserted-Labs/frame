@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -95,9 +97,28 @@ public sealed partial class FrameWindow
             // only to the top-level JS context. Never allow frames in a privileged document.
             lastRequest = 0;
             token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            native.Send(JsonSerializer.Serialize(new { v = 1, token }));
+            native.Send(Encode(token, 0, null));
         }
         Ready?.Invoke();
+    }
+
+    // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
+    private static string Encode(string? challenge, long id, string? value)
+    {
+        var data = new ArrayBufferWriter<byte>(128);
+        using (var writer = new Utf8JsonWriter(data))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("v", 1);
+            if (challenge != null) writer.WriteString("token", challenge);
+            else
+            {
+                writer.WriteNumber("id", id);
+                writer.WriteString("value", value);
+            }
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(data.WrittenSpan);
     }
 
     private void Receive(Uri source, string message)
@@ -136,7 +157,7 @@ public sealed partial class FrameWindow
             catch (Exception) { value = null; } // Native exception text can contain local paths.
             // A modal picker can pump a nested event loop. Re-check document lifetime after it returns.
             if (!IsClosed && token == current && started == navigation)
-                native.Send(JsonSerializer.Serialize(new { v = 1, id, value }));
+                native.Send(Encode(null, id, value));
         }
         finally { busy = false; }
     }

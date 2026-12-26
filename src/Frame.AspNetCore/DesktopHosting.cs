@@ -27,6 +27,45 @@ public static class DesktopHosting
         }
     }
 
+    /// <summary>
+    /// Start services on a worker while initializing the platform loop on the
+    /// caller. The open callback always runs on the dispatcher after host startup.
+    /// </summary>
+    public static int RunDesktopParallel(this IHost host, FrameApp app, Action<FrameApp> open,
+        CancellationToken cancellation = default)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation,
+            host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+        var ready = Task.Run(() => host.StartAsync(lifetime.Token), lifetime.Token);
+        try
+        {
+            return app.Run(ui =>
+            {
+                _ = ready.ContinueWith(start => ui.Post(() =>
+                {
+                    if (!start.IsCompletedSuccessfully || lifetime.IsCancellationRequested) ui.Exit();
+                    else open(ui);
+                }), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }, lifetime.Token);
+        }
+        finally
+        {
+            try
+            {
+                if (!ready.IsCompleted) lifetime.Cancel();
+                try { ready.GetAwaiter().GetResult(); }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+                if (ready.IsCompletedSuccessfully)
+                    host.StopAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+            }
+            finally
+            {
+                if (host is IAsyncDisposable asyncHost) asyncHost.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                else host.Dispose();
+            }
+        }
+    }
+
     /// <summary>Call after StartAsync. Reject unexpected extra listeners or a nonlocal address.</summary>
     public static Uri DesktopOrigin(this WebApplication web)
     {

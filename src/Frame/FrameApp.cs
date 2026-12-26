@@ -148,10 +148,10 @@ public sealed partial class FrameWindow
             return native;
         }
     }
-    public void Show() { Restore(); Handle.Show(); }
+    public void Show() => Present(false);
     public void Hide() => Handle.Hide();
     public void Minimize() => Handle.Minimize();
-    public void Focus() { Restore(); Handle.Focus(); }
+    public void Focus() => Present(true);
     public void Resize(int width, int height) => Handle.Resize(width, height);
     public void Close() => Handle.Close();
 }

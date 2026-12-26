@@ -7,6 +7,9 @@ public sealed class DesktopSession : IDisposable
 {
     public const int QuitRequested = 42;
     public Func<string>? CompactLaunch { get; set; }
+    /// <summary>Keep compact views separate when they outlive a dismissal.</summary>
+    public bool SeparateCompactWindow { get; set; }
+    private Process? prepared;
     private readonly string id;
     private readonly Dictionary<string, Process> windows = [];
     private readonly HashSet<Process> focusing = [];
@@ -44,6 +47,35 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Start loading the foreground renderer process during owner startup.
+    /// The child must wait on private stdin before navigating. A background
+    /// session with no foreground request never starts a renderer here.
+    /// </summary>
+    public bool PrepareMain()
+    {
+        lock (windows)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (quit != null) throw new InvalidOperationException("Prepare before Start.");
+            if (!pending || prepared != null) return false;
+            prepared = Process.Start(Renderer()) ?? throw new InvalidOperationException("Cannot prepare the renderer.");
+            return true;
+        }
+    }
+
+    private Process StartRenderer(string role)
+    {
+        if (role == "main" && prepared != null)
+        {
+            var child = prepared;
+            prepared = null;
+            if (!child.HasExited) return child;
+            child.Dispose();
+        }
+        return Process.Start(Renderer()) ?? throw new InvalidOperationException();
+    }
+
     /// <summary>Call once when the application is ready. Stop requests must be nonblocking.</summary>
     public void Start(string title, Func<string> launch, Action stop, TrayMenuItem[]? commands = null,
         byte[]? windowsIcon = null, string linuxIcon = "application-x-executable", string? macLabel = null,
@@ -57,7 +89,12 @@ public sealed class DesktopSession : IDisposable
             if (quit != null) throw new InvalidOperationException("Session already started.");
             quit = stop;
             open = () => Open("main", launch);
-            List<TrayMenuItem> items = [new("Open " + title, open) { OnPrimaryClick = () => Open("main", CompactLaunch ?? launch) }, .. commands ?? []];
+            void Primary()
+            {
+                var compact = CompactLaunch;
+                Open(SeparateCompactWindow && compact != null ? "compact" : "main", compact ?? launch);
+            }
+            List<TrayMenuItem> items = [new("Open " + title, open) { OnPrimaryClick = Primary }, .. commands ?? []];
             if (OperatingSystem.IsWindows() && windowsLauncher != null && File.Exists(windowsLauncher))
                 items.Add(WindowsStartup.Toggle(id, windowsLauncher));
             items.Add(new("Quit " + title, stop));
@@ -124,7 +161,7 @@ public sealed class DesktopSession : IDisposable
             {
                 var line = launch();
                 if (line.Length > 2048 || line.Any(char.IsControl)) throw new InvalidDataException();
-                child = Process.Start(Renderer()) ?? throw new InvalidOperationException();
+                child = StartRenderer(role);
                 child.StandardInput.AutoFlush = true;
                 child.StandardInput.WriteLine(line);
                 windows.Add(role, child);
@@ -195,7 +232,8 @@ public sealed class DesktopSession : IDisposable
         {
             if (disposed) return;
             disposed = true;
-            remaining = [.. windows.Values];
+            remaining = prepared == null ? [.. windows.Values] : [.. windows.Values, prepared];
+            prepared = null;
             windows.Clear();
         }
         tray?.Dispose();

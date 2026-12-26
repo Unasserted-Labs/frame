@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/samples/">
     <Project Path="samples/Background/Background.csproj" />
+    <Project Path="samples/Compact/Compact.csproj" />
     <Project Path="samples/Minimal/Minimal.csproj" />
     <Project Path="samples/Multiple/Multiple.csproj" />
     <Project Path="samples/React/React.csproj" />
@@ -14,6 +15,7 @@
     <Project Path="src/Frame/Frame.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/native/Policy/Policy.csproj" />
     <Project Path="tests/Frame.Tests/Frame.Tests.csproj" />
   </Folder>
 </Solution>

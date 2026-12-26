@@ -43,7 +43,7 @@ internal static class Program
         if (smoke) deadline.CancelAfter(TimeSpan.FromSeconds(30));
 
         var desktop = FrameDesktop.Create("FrameReact");
-        var code = web.RunDesktop(desktop, ui =>
+        var code = web.RunDesktopParallel(desktop, ui =>
         {
             var options = new WindowOptions("Folder picker", web.DesktopOrigin(), 680, 460)
             {

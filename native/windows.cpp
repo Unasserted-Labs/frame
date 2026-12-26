@@ -95,6 +95,7 @@ struct Window : std::enable_shared_from_this<Window> {
 
     void layout();
     void visibility();
+    void memoryTarget();
     void requestSuspend();
     void full(bool enabled);
     void bind();
@@ -153,12 +154,21 @@ void Window::requestSuspend() {
         }).Get());
 }
 
+void Window::memoryTarget() {
+    // Optional on older WebView2 runtimes. This is a hint, not an eviction.
+    ComPtr<ICoreWebView2_19> memory;
+    if (web && SUCCEEDED(web.As(&memory)))
+        memory->put_MemoryUsageTargetLevel(visible ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                                                  : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+}
+
 void Window::visibility() {
     bool shown = IsWindowVisible(handle) && !IsIconic(handle);
     if (closed || shown == visible) return;
     visible = shown;
     if (shown) suspendRequested = false;
     if (controller) controller->put_IsVisible(shown);
+    memoryTarget();
     loop->send(id, shown ? FRAME_SHOWN : FRAME_HIDDEN);
 }
 
@@ -338,6 +348,7 @@ void Window::attach(ICoreWebView2Environment* environment) {
                 window.layout();
                 check(controller->put_ZoomFactor(window.zoom / 100.0));
                 check(controller->put_IsVisible(window.visible));
+                if (!window.visible) window.memoryTarget();
                 window.bind();
                 if (window.visible && GetForegroundWindow() == window.handle)
                     controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);

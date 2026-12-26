@@ -40,12 +40,19 @@ public sealed partial class FrameWindow
         IsRetained = false;
     }
 
-    private void Restore()
+    private void Present(bool focus)
     {
         var handle = Handle;
-        if (!IsRetained) return;
-        CancelExpiry();
-        if (options.OnClose is CloseBehavior.Adaptive or CloseBehavior.Suspend)
-            handle.Resume();
+        var retained = IsRetained;
+        if (retained)
+        {
+            CancelExpiry();
+            if (options.OnClose is CloseBehavior.Adaptive or CloseBehavior.Suspend)
+                handle.Resume();
+        }
+        if (focus) handle.Focus();
+        else handle.Show();
+        if (retained && token != null && !IsClosed && pending == null)
+            handle.Send("""{"v":1,"resumed":true}""");
     }
 }

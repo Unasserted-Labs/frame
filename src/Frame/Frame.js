@@ -27,6 +27,8 @@
     if (typeof reply.token === 'string') {
       token = reply.token;
       window.dispatchEvent(new Event('frame-ready'));
+    } else if (token && reply.resumed === true) {
+      window.dispatchEvent(new Event('frame-resumed'));
     } else if (pending && reply.id === pending.id) {
       pending.finish(reply.value);
     }

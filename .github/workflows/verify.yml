@@ -45,6 +45,13 @@ jobs:
         run: |
           dotnet run -c Release --no-build --project samples/Minimal -- --smoke
           dotnet run -c Release --no-build --project samples/Multiple
+      - name: Check real document policy and adaptive lifetime
+        shell: bash
+        run: |
+          run=()
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Policy
+          "${run[@]}" dotnet run -c Release --no-build --project samples/Compact -- --smoke
       - name: Cancel the native folder picker
         if: runner.os == 'Linux'
         run: xvfb-run -a bash -c 'openbox & sleep 1; bash tests/native/picker.sh'
@@ -106,7 +113,55 @@ jobs:
         run: |
           python artifacts/previous/eng/pack.py artifacts/baseline
           for project in Frame Frame.Tray Frame.AspNetCore Frame.Desktop; do
-            dotnet pack "src/$project" -c Release -p:EnablePackageValidation=true \
-              -p:PackageValidationBaselineVersion=0.1.0-dev.6 \
+            dotnet pack "src/$project" -c Release -p:FrameValidateProject="$project" \
               -p:RestoreAdditionalProjectSources="$PWD/artifacts/baseline"
           done
+
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ac5e3358656e1234abf1ac9b57f95666b10da99
+          path: artifacts/control
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config xvfb xauth
+      - name: Compare matched Background builds
+        shell: bash
+        run: |
+          python -m pip install psutil==7.2.2
+          run=()
+          exe=Background.exe
+          rid=win-x64
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            run=(xvfb-run -a)
+            exe=Background
+            rid=linux-x64
+          fi
+          dotnet publish artifacts/control/samples/Background -r "$rid" -c Release --self-contained false -o artifacts/before
+          dotnet publish samples/Background -r "$rid" -c Release --self-contained false -o artifacts/after
+          "${run[@]}" python benchmarks/compare.py "artifacts/before/$exe" "artifacts/after/$exe" --pairs 5 --cycles 2 --idle 0.5 > artifacts/compare.ndjson
+          tail -1 artifacts/compare.ndjson
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-comparison-${{ runner.os }}
+          path: artifacts/compare.ndjson
+          if-no-files-found: error
+      - name: Smoke test Native AOT for a standalone window
+        if: runner.os == 'Linux'
+        run: |
+          dotnet publish samples/Minimal -c Release -r linux-x64 -p:PublishAot=true -o artifacts/aot
+          xvfb-run -a artifacts/aot/Minimal --smoke
