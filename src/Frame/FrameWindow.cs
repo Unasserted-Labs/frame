@@ -1,0 +1,81 @@
+namespace Frame;
+
+/// <summary>One dispatcher-owned window. Use FrameApp.Post to request changes from a worker.</summary>
+public sealed partial class FrameWindow
+{
+    private readonly FrameApp app;
+    private readonly INativeWindow native;
+    private readonly Action remove;
+    private readonly WindowOptions options;
+    internal WindowOptions Options => options;
+
+    /// <summary>True after native destruction or application shutdown.</summary>
+    public bool IsClosed { get; private set; }
+
+    /// <summary>Raised once after the window ID has been released.</summary>
+    public event Action? Closed;
+
+    /// <summary>Raised when an allowed page finishes loading. The frontend may still be mounting.</summary>
+    public event Action? Ready;
+
+    internal FrameWindow(FrameApp app, INativeWindow native, WindowOptions options, Action remove)
+    {
+        this.app = app;
+        this.native = native;
+        this.options = options;
+        this.remove = remove;
+        native.Closed += Detach;
+        native.CloseRequested += RequestClose;
+        native.Navigating += Navigate;
+        native.Loading += Loading;
+        native.Loaded += Loaded;
+        native.Popup += Popup;
+        native.Message += Receive;
+    }
+
+    internal void Detach()
+    {
+        if (IsClosed) return;
+        IsClosed = true;
+        CancelExpiry();
+        native.Closed -= Detach;
+        native.CloseRequested -= RequestClose;
+        native.Navigating -= Navigate;
+        native.Loading -= Loading;
+        native.Loaded -= Loaded;
+        native.Popup -= Popup;
+        native.Message -= Receive;
+        token = null;
+        commands.Clear();
+        remove();
+        Closed?.Invoke();
+    }
+
+    private INativeWindow Handle
+    {
+        get
+        {
+            app.VerifyAccess();
+            ObjectDisposedException.ThrowIf(IsClosed, this);
+            return native;
+        }
+    }
+
+    /// <summary>Reveal the window and cancel any scheduled expiry.</summary>
+    public void Show() => Present(false);
+
+    /// <summary>Hide without applying the dismissal policy or scheduling eviction.</summary>
+    public void Hide() => Handle.Hide();
+
+    /// <summary>Minimize the window without dismissing the document.</summary>
+    public void Minimize() => Handle.Minimize();
+
+    /// <summary>Reveal the window, cancel expiry and request keyboard focus.</summary>
+    public void Focus() => Present(true);
+
+    /// <summary>Request a new size subject to platform constraints.</summary>
+    public void Resize(int width, int height) => Handle.Resize(width, height);
+
+    /// <summary>Permanently destroy the window regardless of its dismissal policy.</summary>
+    public void Close() => Handle.Close();
+}

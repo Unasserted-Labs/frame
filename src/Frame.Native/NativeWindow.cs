@@ -85,7 +85,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
             case HostEvent.Popup:
                 Popup?.Invoke(uri);
                 break;
-            case HostEvent.Message when data is { Length: > 0 and <= 512 }:
+            case HostEvent.Message when data is { Length: > 0 and <= BridgeProtocol.MaxMessageLength }:
                 // A command may show a modal picker. Leave WebView's callback first.
                 var expected = generation;
                 return backend.Post(() =>

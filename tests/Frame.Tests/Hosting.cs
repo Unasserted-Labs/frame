@@ -41,7 +41,7 @@ public class Hosting
     [Fact]
     public void FailedParallelStartupUnwindsWithoutOpening()
     {
-        var builder = Host.CreateApplicationBuilder();
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
         builder.Services.AddHostedService<BrokenService>();
         var host = builder.Build();
         var error = Assert.Throws<ApplicationException>(() =>
@@ -87,7 +87,7 @@ public class Hosting
     [Fact]
     public void WorkerHostWithoutAServerCanStopTheLoop()
     {
-        var host = Host.CreateApplicationBuilder().Build();
+        var host = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder().Build();
         var backend = new Backend();
         var lifetime = (IHostApplicationLifetime)host.Services.GetService(typeof(IHostApplicationLifetime))!;
         host.RunDesktop(new(backend, true), _ => lifetime.StopApplication());

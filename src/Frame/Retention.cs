@@ -4,6 +4,8 @@ public sealed partial class FrameWindow
 {
     private Timer? expiry;
     private long epoch;
+
+    /// <summary>True while dismissal has preserved the view for reuse or eviction.</summary>
     public bool IsRetained { get; private set; }
 
     private bool RequestClose()

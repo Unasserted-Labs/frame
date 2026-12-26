@@ -106,6 +106,7 @@ public sealed class SingleInstance : IDisposable
         });
     }
 
+    /// <summary>Release the activation endpoint and wait for the listener to stop. Call outside the activation handler.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;

@@ -8,11 +8,11 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
 {
     private static int active;
     private readonly Dictionary<ulong, NativeWindow> windows = [];
-    private readonly Queue<Action> pending = [];
+    private readonly NativeDispatcher dispatcher = new(() => Host.Wake() != 0);
     private ulong nextId;
     private Action? startup;
     private ExceptionDispatchInfo? failure;
-    private bool background, accepting, stopping;
+    private bool background, stopping;
 
     public Features Features => Features.Windows | Features.MultipleWindows | Features.Dialogs |
         Features.DocumentMessages | Features.StatusPanels |
@@ -59,7 +59,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         }
         finally
         {
-            lock (pending) { accepting = false; pending.Clear(); }
+            dispatcher.Stop();
             handle.Free();
             startup = null;
             windows.Clear();
@@ -81,23 +81,13 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         catch { windows.Remove(id); throw; }
     }
 
-    public bool Post(Action action)
-    {
-        // The native wake operation only schedules a dispatch. It must never call
-        // back inline, particularly inside a WebView message handler.
-        lock (pending)
-        {
-            if (!accepting || (pending.Count == 0 && Host.Wake() == 0)) return false;
-            pending.Enqueue(action);
-            return true;
-        }
-    }
+    public bool Post(Action action) => dispatcher.Post(action);
 
     public void Stop()
     {
         if (stopping) return;
         stopping = true;
-        lock (pending) { accepting = false; pending.Clear(); }
+        dispatcher.Stop();
         Host.Stop();
     }
 
@@ -120,18 +110,11 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         switch (kind)
         {
             case HostEvent.Started:
-                lock (pending) accepting = true;
+                dispatcher.Start();
                 startup!();
                 break;
             case HostEvent.Dispatch:
-                // Drain one snapshot. A callback can post work for a later turn.
-                Action[] work;
-                lock (pending) { work = pending.ToArray(); pending.Clear(); }
-                foreach (var action in work)
-                {
-                    if (stopping) break;
-                    action();
-                }
+                dispatcher.Dispatch();
                 break;
             case HostEvent.Failed:
                 throw new InvalidOperationException(Marshal.PtrToStringUTF8(data) ?? "Platform WebView failed.");

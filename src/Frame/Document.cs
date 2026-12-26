@@ -1,20 +1,6 @@
-using System.Buffers;
-using System.Text;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Frame;
-
-public static class FrameScript
-{
-    public static string Source { get; } = Read();
-
-    private static string Read()
-    {
-        using var reader = new StreamReader(typeof(FrameScript).Assembly.GetManifestResourceStream("Frame.js")!);
-        return reader.ReadToEnd();
-    }
-}
 
 public sealed partial class FrameWindow
 {
@@ -34,7 +20,7 @@ public sealed partial class FrameWindow
         ArgumentNullException.ThrowIfNull(handler);
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
         if (options.Panel != null || !app.Features.HasFlag(Features.DocumentMessages)) throw new NotSupportedException();
-        if (command.Length > 64 || !command.All(char.IsAsciiLetterOrDigit))
+        if (command.Length > BridgeProtocol.MaxCommandLength || !command.All(char.IsAsciiLetterOrDigit))
             throw new ArgumentException("Use short alphanumeric command names.", nameof(command));
         commands.Add(command, handler);
     }
@@ -90,53 +76,19 @@ public sealed partial class FrameWindow
             // only to the top-level JS context. Never allow frames in a privileged document.
             lastRequest = 0;
             token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            native.Send(Encode(token, 0, null));
+            native.Send(BridgeProtocol.Challenge(token));
         }
         Ready?.Invoke();
     }
 
-    // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
-    private static string Encode(string? challenge, long id, string? value)
-    {
-        var data = new ArrayBufferWriter<byte>(128);
-        using (var writer = new Utf8JsonWriter(data))
-        {
-            writer.WriteStartObject();
-            writer.WriteNumber("v", 1);
-            if (challenge != null) writer.WriteString("token", challenge);
-            else
-            {
-                writer.WriteNumber("id", id);
-                writer.WriteString("value", value);
-            }
-            writer.WriteEndObject();
-        }
-        return Encoding.UTF8.GetString(data.WrittenSpan);
-    }
-
     private void Receive(Uri source, string message)
     {
-        if (token is not { } current || busy || !Allowed(source) || message is not { Length: > 0 and <= 512 }) return;
+        if (token is not { } current || busy || !Allowed(source)) return;
         // A history update before a hash change can also change the query without
         // committing. Require the reported destination and proof from the existing page.
         if (pending != null && (source.AbsoluteUri != pending.AbsoluteUri || document?.Fragment == source.Fragment)) return;
-        long id;
-        Func<string?>? handler;
-        try
-        {
-            using var data = JsonDocument.Parse(message, new JsonDocumentOptions { MaxDepth = 2 });
-            var request = data.RootElement;
-            if (request.ValueKind != JsonValueKind.Object || request.EnumerateObject().Count() != 4 ||
-                !request.TryGetProperty("v", out var version) || version.ValueKind != JsonValueKind.Number ||
-                !version.TryGetInt32(out var v) || v != 1 ||
-                !request.TryGetProperty("id", out var number) || number.ValueKind != JsonValueKind.Number ||
-                !number.TryGetInt64(out id) || id <= lastRequest ||
-                !request.TryGetProperty("token", out var proof) || proof.ValueKind != JsonValueKind.String ||
-                !proof.ValueEquals(current) ||
-                !request.TryGetProperty("command", out var name) || name.ValueKind != JsonValueKind.String ||
-                !commands.TryGetValue(name.GetString()!, out handler)) return;
-        }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException) { return; }
+        if (!BridgeProtocol.TryReadRequest(message, current, lastRequest, out var id, out var command) ||
+            !commands.TryGetValue(command, out var handler)) return;
 
         document = source;
         pending = null;
@@ -150,7 +102,7 @@ public sealed partial class FrameWindow
             catch (Exception) { value = null; } // Native exception text can contain local paths.
             // A modal picker can pump a nested event loop. Re-check document lifetime after it returns.
             if (!IsClosed && token == current && started == navigation)
-                native.Send(Encode(null, id, value));
+                native.Send(BridgeProtocol.Reply(id, value));
         }
         finally { busy = false; }
     }

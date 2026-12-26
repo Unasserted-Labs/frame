@@ -8,6 +8,7 @@ function installMock(mode) {
   window.readyCount = 0;
   window.addEventListener('frame-ready', () => ++window.readyCount);
   const post = raw => {
+    if (window.refuseSend) throw Error('Transport unavailable');
     if (typeof raw !== 'string') throw Error('Expected a string on the wire');
     window.sent.push(JSON.parse(raw));
   };
@@ -34,6 +35,9 @@ async function checkPage() {
   const token = 'A'.repeat(64);
   deliver({ v: 1, token });
   check(api.ready && readyCount === 1, 'ready event');
+  for (const invalid of [null, 1, {}, '', 'two words', 'x'.repeat(65)]) {
+    check(await api.call(invalid) === null && !sent.length, 'invalid command ignored');
+  }
   let value = 'pending';
   const reply = api.call('mounted').then(x => value = x);
   check(JSON.stringify(sent[0]) === JSON.stringify({v:1, id:1, token, command:'mounted'}), 'envelope');
@@ -47,8 +51,15 @@ async function checkPage() {
   window.addEventListener('frame-resumed', () => ++resumed);
   deliver({ v:1, resumed:true });
   check(resumed === 1 && readyCount === 1, 'resume preserves the original challenge');
+  window.refuseSend = true;
+  check(await api.call('compact') === null, 'failed transport settles the request');
+  window.refuseSend = false;
+  const previous = api.call('compact');
+  check(sent[1].id === 3, 'retry after transport error');
+  deliver({ v: 1, token: 'B'.repeat(64) });
+  check(await previous === null, 'new challenge releases the previous request');
   const task = api.call('compact');
-  check(sent[1].id === 2, 'next id');
+  check(sent[2].id === 4 && sent[2].token === 'B'.repeat(64), 'use the new challenge');
   dispatchEvent(new Event('pagehide'));
   check((await task) === null && !api.ready, 'page exit');
 }

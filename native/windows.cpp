@@ -115,8 +115,15 @@ struct Window : std::enable_shared_from_this<Window> {
     void memoryTarget();
     void requestSuspend();
     void full(bool enabled);
-    void bind();
     void attach(ICoreWebView2Environment* environment);
+
+private:
+    void configureWebView();
+    void bindFlyoutKeys();
+    void bindNavigation();
+    void bindBridge();
+    void bindBrowserPolicy();
+    void bind();
 };
 
 struct Loop {
@@ -222,7 +229,7 @@ void Window::full(bool enabled) {
     }
 }
 
-void Window::bind() {
+void Window::configureWebView() {
     ComPtr<ICoreWebView2Settings> base;
     check(web->get_Settings(&base));
     ComPtr<ICoreWebView2Settings4> settings;
@@ -237,27 +244,33 @@ void Window::bind() {
     check(settings->put_IsStatusBarEnabled(FALSE));
     check(settings->put_IsWebMessageEnabled(TRUE));
     if (!userAgent.empty()) check(settings->put_UserAgent(userAgent.c_str()));
+}
 
-    // Controller.Close disconnects all the handlers together.
+// Controller.Close disconnects all the handlers together. Every registration
+// retains only a weak reference to its owning window.
+void Window::bindFlyoutKeys() {
     EventRegistrationToken token{};
     const auto weak = weak_from_this();
-    if (flyout) {
-        // A focused WebView receives keys in its child HWND. Leave the COM
-        // callback before closing the controller or destroying its parent.
-        check(controller->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
-            [weak](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
-                return withWindow(weak, [&](Window& w) {
-                    UINT key = 0;
-                    COREWEBVIEW2_KEY_EVENT_KIND kind{};
-                    check(args->get_VirtualKey(&key));
-                    check(args->get_KeyEventKind(&kind));
-                    if (key == VK_ESCAPE && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN) {
-                        check(args->put_Handled(TRUE));
-                        PostMessageW(w.handle, WM_CLOSE, 0, 0);
-                    }
-                });
-            }).Get(), &token));
-    }
+    // A focused WebView receives keys in its child HWND. Leave the COM
+    // callback before closing the controller or destroying its parent.
+    check(controller->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
+        [weak](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
+            return withWindow(weak, [&](Window& w) {
+                UINT key = 0;
+                COREWEBVIEW2_KEY_EVENT_KIND kind{};
+                check(args->get_VirtualKey(&key));
+                check(args->get_KeyEventKind(&kind));
+                if (key == VK_ESCAPE && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN) {
+                    check(args->put_Handled(TRUE));
+                    PostMessageW(w.handle, WM_CLOSE, 0, 0);
+                }
+            });
+        }).Get(), &token));
+}
+
+void Window::bindNavigation() {
+    EventRegistrationToken token{};
+    const auto weak = weak_from_this();
     // A navigation veto prevents a commit, but Chromium can initiate the
     // request concurrently. Filter documents before network I/O as well.
     // Reuse FRAME's stateless allowlist without mutating pending navigation.
@@ -343,6 +356,11 @@ void Window::bind() {
                 loop->send(w.id, FRAME_LOADED, utf8(source.value).c_str());
             });
         }).Get(), &token));
+}
+
+void Window::bindBridge() {
+    EventRegistrationToken token{};
+    const auto weak = weak_from_this();
     check(web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
         [weak](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
             return withWindow(weak, [&](Window& w) {
@@ -370,6 +388,11 @@ void Window::bind() {
                     loop->send(w.id, FRAME_POPUP, utf8(target.value).c_str());
             });
         }).Get(), &token));
+}
+
+void Window::bindBrowserPolicy() {
+    EventRegistrationToken token{};
+    const auto weak = weak_from_this();
     check(web->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>(
         [](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
             return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
@@ -394,6 +417,14 @@ void Window::bind() {
                     fail(w.id, "WebView2 process exited unexpectedly.");
             });
         }).Get(), &token));
+}
+
+void Window::bind() {
+    configureWebView();
+    if (flyout) bindFlyoutKeys();
+    bindNavigation();
+    bindBridge();
+    bindBrowserPolicy();
     trace("navigate");
     check(web->Navigate(source.c_str()));
 }
