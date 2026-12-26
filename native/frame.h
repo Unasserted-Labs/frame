@@ -18,14 +18,18 @@ enum frame_event {
     FRAME_STARTED = 1, FRAME_DISPATCH, FRAME_NAVIGATING, FRAME_LOADING,
     FRAME_LOADED, FRAME_POPUP, FRAME_MESSAGE, FRAME_CLOSED, FRAME_FAILED,
     FRAME_CLOSE_REQUEST, FRAME_HIDDEN, FRAME_SHOWN, FRAME_PANEL_ACTION,
-    FRAME_CHECK_DOCUMENT // Stateless request filter. Return 1 to allow.
+    FRAME_CHECK_DOCUMENT, // Stateless request filter. Return 1 to allow.
+    FRAME_LOAD_FAILED, // data: optional decimal HTTP status. Revoke this document.
+    FRAME_RENDERER_EXITED, // Isolated to the affected window.
+    FRAME_QUIT // User requested application termination, distinct from closing a window.
 };
 typedef int (*frame_callback)(void *context, uint64_t id, int event,
     const char *uri, const char *data);
 typedef struct frame_options {
     const char *title, *source, *icon, *user_agent;
     int width, height, min_width, min_height, x, y, positioned, borderless;
-    int flyout, anchor_right, anchor_bottom; // Win32. x,y are the icon's top left.
+    int flyout, anchor_right, anchor_bottom; // x,y are the icon's top left.
+    int ephemeral; // Non-persistent website data. Does not isolate windows by account.
 } frame_options;
 enum frame_command {
     FRAME_SHOW = 1, FRAME_HIDE, FRAME_MINIMIZE, FRAME_FOCUS, FRAME_RESIZE,

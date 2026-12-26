@@ -27,7 +27,7 @@ public class DocumentTests
             Assert.False(native.Navigate(new(url)));
             native.Receive(new(url), request);
             foreach (var bad in new[] { "null", "{", "[]", "expand", new string('x', 513),
-                request.Replace("read", "exec"), request.Replace("token", "bad"), request.Replace("{", "{\"id\":1,") })
+                request.Replace("read", "e-xc"), request.Replace("token", "bad"), request.Replace("{", "{\"id\":1,") })
                 native.Receive(Page, bad);
             Assert.Equal(0, calls);
             native.Receive(Page, request);

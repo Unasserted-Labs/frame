@@ -25,7 +25,13 @@ function installMock(mode) {
 
 async function checkPage() {
   function check(value, label) { if (!value) throw Error(label); }
+  async function fails(promise, code) {
+    try { await promise; }
+    catch (e) { check(e.name === 'FrameError' && e.code === code, 'unexpected error ' + e); return; }
+    throw Error('expected ' + code);
+  }
   const api = window.frameDesktop;
+  await fails(api.invoke('foo', {}), 'not_ready');
   const deliver = obj => window.deliverRaw(JSON.stringify(obj));
   check(Object.isFrozen(api) && !api.ready, 'initial state');
   check((await api.call('mounted')) === null && !sent.length, 'premature send');
@@ -41,8 +47,10 @@ async function checkPage() {
   let value = 'pending';
   const reply = api.call('mounted').then(x => value = x);
   check(JSON.stringify(sent[0]) === JSON.stringify({v:1, id:1, token, command:'mounted'}), 'envelope');
-  check((await api.call('expand')) === null && sent.length === 1, 'single pending request');
-  deliver({ v:1, id:2, value:'wrong' });
+  const second = api.call('expand');
+  check(sent.length === 2, 'two pending requests');
+  deliver({ v:1, id:2, value:'second' });
+  check((await second) === 'second', 'out of order response');
   await Promise.resolve();
   check(value === 'pending', 'unmatched reply');
   deliver({ v:1, id:1, value:'ok' });
@@ -55,13 +63,60 @@ async function checkPage() {
   check(await api.call('compact') === null, 'failed transport settles the request');
   window.refuseSend = false;
   const previous = api.call('compact');
-  check(sent[1].id === 3, 'retry after transport error');
+  check(sent[2].id === 4, 'retry after transport error');
   deliver({ v: 1, token: 'B'.repeat(64) });
   check(await previous === null, 'new challenge releases the previous request');
   const task = api.call('compact');
-  check(sent[2].id === 4 && sent[2].token === 'B'.repeat(64), 'use the new challenge');
+  check(sent[3].id === 5 && sent[3].token === 'B'.repeat(64), 'use the new challenge');
+  deliver({ v: 1, id: 5, value: null });
+  check(await task === null, 'legacy unknown command returns null');
+  const payload = { name: '猫', nested: [2, false] };
+  const alpha = api.invoke('search', payload);
+  const beta = api.invoke('search', { name: 'β' }, { timeoutMs: 500 });
+  check(sent.at(-2).v === 2 && sent.at(-2).payload.name === '猫' &&
+        sent.at(-2).timeoutMs === 30000 && sent.at(-1).timeoutMs === 500, 'typed envelopes');
+  deliver({ v: 1, id: 6, value: 'wrong version' });
+  deliver({ v: 2, id: 7, value: payload });
+  check((await beta).nested[1] === false, 'typed response');
+  deliver({ v: 2, id: 6, error: 'unknown_command' });
+  await fails(alpha, 'unknown_command');
+
+  const controller = new AbortController();
+  const cancelled = api.invoke('search', payload, { signal: controller.signal });
+  controller.abort();
+  await fails(cancelled, 'cancelled');
+  check(sent.at(-1).cancel === 8 && sent.at(-1).id === 9, 'cancel notifies host');
+  deliver({ v: 2, id: 8, value: 'late' });
+  await fails(api.invoke('search', payload, { timeoutMs: 10 }), 'timeout');
+  check(sent.at(-1).cancel === 10, 'timeout notifies host');
+  const count = sent.length;
+  await fails(api.invoke('search', payload, { signal: controller.signal }), 'cancelled');
+  await fails(api.invoke('search', payload, { timeoutMs: 120001 }), 'invalid_options');
+  await fails(api.invoke('search', 'a'.repeat(65536)), 'request_too_large');
+  await fails(api.invoke('search', 1n), 'invalid_payload');
+  await fails(api.invoke('search', { toJSON() {} }), 'invalid_payload');
+  await fails(api.invoke('search', Array.from({ length: 32 }).reduce(v => [v], 1)), 'invalid_payload');
+  check(sent.length === count, 'failed validation cannot dispatch');
+  const stale = api.invoke('search', payload);
+  const oldId = sent.at(-1).id;
+  location.href += '#next';
+  const fresh = api.invoke('search', payload);
+  const newId = sent.at(-1).id;
+  dispatchEvent(new Event('hashchange'));
+  check(sent.at(-1).cancel === oldId, 'a hash change cancels only stale work');
+  await fails(stale, 'cancelled');
+  deliver({ v: 2, id: oldId, value: 'stale' });
+  deliver({ v: 2, id: newId, value: 'fresh' });
+  check(await fresh === 'fresh', 'keep work for the new hash');
+
+  const batch = Array.from({length: 32}, () => api.invoke('search', payload));
+  await fails(api.invoke('search', payload), 'busy');
+  const all = Promise.all(batch.map(p => fails(p, 'cancelled')));
+  deliver({ v: 1, token: 'C'.repeat(64) });
+  await all;
+  const closing = api.call('compact');
   dispatchEvent(new Event('pagehide'));
-  check((await task) === null && !api.ready, 'page exit');
+  check((await closing) === null && !api.ready, 'page exit');
 }
 
 for (const mode of ['webview2', 'webkit', 'absent']) {
@@ -69,7 +124,7 @@ for (const mode of ['webview2', 'webkit', 'absent']) {
     const target = new EventTarget();
     const timers = new Set();
     const env = createContext({
-      EventTarget, Event, MessageEvent, location: { href: 'http://127.0.0.1:45000/' },
+      EventTarget, Event, MessageEvent, AbortController, AbortSignal, location: { href: 'http://127.0.0.1:45000/' },
       addEventListener: target.addEventListener.bind(target),
       dispatchEvent: target.dispatchEvent.bind(target),
       setTimeout: (fn, ms) => { const h = setTimeout(fn, ms); timers.add(h); return h; },

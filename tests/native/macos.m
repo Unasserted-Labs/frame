@@ -1,0 +1,71 @@
+// Exercise actual AppKit controls in the GUI session without synthesizing
+// system input or asking the runner for accessibility permissions.
+#define main companionMain
+#import "../../native/macos-tray.m"
+#undef main
+#import "../../native/macos.m"
+#include <assert.h>
+
+static FRTray *tray;
+static BOOL quitRequested;
+static int closed;
+
+static void exerciseTray(void) {
+    // Run after the menu bar has had a turn to lay out its new status item.
+    assert(tray.item.button.window);
+    [tray activate:tray.item.button];
+    [tray receive:@[@"show", @"1", @"Starting", @"One moment", @"Open"]];
+    assert(tray.popover.shown);
+    [tray receive:@[@"refresh"]];
+    [tray receive:@[@"update", @"2", @"Ready", @"Two items", @"Review", @"Settings"]];
+    NSStackView *stack = (NSStackView *)tray.popover.contentViewController.view;
+    NSButton *button = (NSButton *)stack.arrangedSubviews.lastObject;
+    assert([button.title isEqual:@"Settings"]);
+    assert(button.tag == 1);
+    [button performClick:nil];
+    assert(!tray.popover.shown);
+    [tray.menu performActionForItemAtIndex:0];
+    [NSStatusBar.systemStatusBar removeStatusItem:tray.item];
+
+    // Exercise both storage policies, actual panel styling, a close request
+    // from Escape and the AppKit termination action used by Command-Q.
+    const char *source = [NSURL fileURLWithPath:@"samples/Minimal/index.html"].absoluteString.UTF8String;
+    frame_options options = {.title = "Test", .source = source, .width = 360, .height = 240,
+        .min_width = 320, .min_height = 240, .flyout = 1, .anchor_right = 32, .anchor_bottom = 22, .ephemeral = 1};
+    assert(frame_open(1, &options));
+    FRSurface *first = windows[@1];
+    assert(!first.web.configuration.websiteDataStore.persistent);
+    assert([first.window isKindOfClass:NSPanel.class]);
+    NSEvent *escape = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+        timestamp:0 windowNumber:first.window.windowNumber context:nil characters:@"\e"
+        charactersIgnoringModifiers:@"\e" isARepeat:NO keyCode:53];
+    [first.window sendEvent:escape];
+    assert(closed == 1);
+    options.flyout = options.ephemeral = 0;
+    assert(frame_open(2, &options));
+    assert(windows[@2].web.configuration.websiteDataStore.persistent);
+    [NSApp terminate:nil];
+}
+
+static int receiveEvent(void *ctx, uint64_t key, int event, const char *uri, const char *data) {
+    switch (event) {
+        case FRAME_STARTED:
+            tray = [FRTray new];
+            [tray receive:@[@"start", @"FRAME", @"F", @"1", @"Open", @"Quit"]];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC * 250), dispatch_get_main_queue(), ^{
+                exerciseTray();
+            });
+            break;
+        case FRAME_CLOSED: closed++; break;
+        case FRAME_QUIT: quitRequested = YES; break;
+        case FRAME_FAILED: abort();
+    }
+    return 1;
+}
+
+int main(void) {
+    assert(frame_run(NULL, receiveEvent, "FRAME", 0));
+    assert(quitRequested && closed == 2);
+    puts("AppKit tray, flyout, storage and quit checks passed");
+    return 0;
+}

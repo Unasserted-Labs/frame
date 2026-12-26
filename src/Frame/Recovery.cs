@@ -1,0 +1,115 @@
+namespace Frame;
+
+/// <summary>Failures affecting one web window. Native application loop failures still propagate from Run.</summary>
+public enum WindowFailureKind
+{
+    /// <summary>The engine could not load a document or received an HTTP error.</summary>
+    Navigation,
+    /// <summary>The page's renderer or its browser process exited unexpectedly.</summary>
+    RendererExited,
+    /// <summary>The first document did not finish before the configured startup deadline.</summary>
+    StartupTimeout
+}
+
+/// <summary>Failure details without sensitive document URLs or native error text.</summary>
+/// <param name="Kind">The failing operation.</param>
+/// <param name="HttpStatusCode">HTTP error status when supplied by the engine.</param>
+public sealed record WindowFailure(WindowFailureKind Kind, int? HttpStatusCode = null);
+
+public sealed partial class FrameWindow
+{
+    private Timer? deadline;
+    private long attempt;
+
+    /// <summary>Last unresolved failure, cleared on retry.</summary>
+    public WindowFailure? LastFailure { get; private set; }
+
+    /// <summary>
+    /// Raised on the dispatcher. Call Retry or Close, immediately or after posting a decision.
+    /// Without a subscriber, the failed window closes and Run reports a nonzero exit code.
+    /// </summary>
+    public event Action<WindowFailure>? Failed;
+
+    internal void Start()
+    {
+        if (options.Panel == null)
+        {
+            long expected = ++attempt;
+            deadline = new Timer(_ => app.Post(() =>
+            {
+                if (!IsClosed && expected == attempt)
+                    OnFailure(new(WindowFailureKind.StartupTimeout));
+            }), null, options.StartupTimeout, Timeout.InfiniteTimeSpan);
+        }
+        Show();
+    }
+
+    private void StopDeadline()
+    {
+        ++attempt;
+        deadline?.Dispose();
+        deadline = null;
+    }
+
+    private void OnCommit(Uri target)
+    {
+        if (LastFailure == null) Loading(target);
+    }
+
+    private void OnLoaded(Uri target)
+    {
+        if (LastFailure != null) return;
+        if (committed && Allowed(target)) StopDeadline();
+        Loaded(target);
+    }
+
+    private void OnFailure(WindowFailure failure)
+    {
+        if (IsClosed || LastFailure != null) return;
+        StopDeadline();
+        LastFailure = failure;
+        ++navigation;
+        committed = false;
+        pending = document = null;
+        token = null;
+        CancelRequests();
+        if (Failed is { } handler) handler(failure);
+        else
+        {
+            app.ReportUnhandledFailure();
+            Close();
+        }
+    }
+
+    /// <summary>
+    /// Recreate the failed view from its original options, preserving bindings and event subscriptions.
+    /// The replacement starts a new document. Use bounded retries and close on persistent failure.
+    /// </summary>
+    public void Retry()
+    {
+        var previous = Handle;
+        var failure = LastFailure ?? throw new InvalidOperationException("Only a failed window can be retried.");
+        // Attach before retiring the old view so a foreground loop never sees zero windows.
+        var replacement = app.Provider.Create(options);
+        CancelExpiry();
+        Unsubscribe();
+        native = replacement;
+        LastFailure = null;
+        Subscribe();
+        try { Start(); }
+        catch
+        {
+            if (!IsClosed)
+            {
+                StopDeadline();
+                Unsubscribe();
+                native = previous;
+                LastFailure = failure;
+                Subscribe();
+            }
+            else previous.Close();
+            throw;
+        }
+        previous.Close();
+    }
+}

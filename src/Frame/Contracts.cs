@@ -68,6 +68,8 @@ public interface INativeWindow
     event Action<Uri>? Popup;
     /// <summary>Deliver a message with its source URI outside the native WebView callback.</summary>
     event Action<Uri, string>? Message;
+    /// <summary>Report a failed document or renderer on the dispatcher, outside native callbacks.</summary>
+    event Action<WindowFailure>? Failed { add { } remove { } }
     /// <summary>Notify the host that the underlying window was destroyed.</summary>
     event Action? Closed;
     /// <summary>Ask whether to destroy the window on user close. False means the host handled it.</summary>

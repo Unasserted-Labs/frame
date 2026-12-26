@@ -1,0 +1,16 @@
+<Project>
+  <!-- A separately signed executable must remain beside the single-file app. -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+    <_FrameMacTray>true</_FrameMacTray>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_FrameMacTray)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)../tools/macos/frame_tray" Link="frame_tray"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          ExcludeFromSingleFile="true" Pack="false" />
+  </ItemGroup>
+  <Target Name="SetFrameTrayPermissions" AfterTargets="CopyFilesToOutputDirectory;Publish"
+          Condition="'$(_FrameMacTray)' == 'true' and '$(OS)' != 'Windows_NT'">
+    <Exec Command="chmod +x &quot;$(TargetDir)frame_tray&quot;" Condition="Exists('$(TargetDir)frame_tray')" />
+    <Exec Command="chmod +x &quot;$(PublishDir)frame_tray&quot;" Condition="'$(PublishDir)' != '' and Exists('$(PublishDir)frame_tray')" />
+  </Target>
+</Project>

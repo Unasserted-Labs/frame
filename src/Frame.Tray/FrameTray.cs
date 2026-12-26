@@ -6,25 +6,25 @@ namespace Frame;
 /// <summary>One public menu label and a synchronous command. Post any UI work to its dispatcher.</summary>
 public sealed record TrayMenuItem(string Label, Action Invoke)
 {
-    /// <summary>Optional first-item activation override when no Windows flyout handles the gesture.</summary>
+    /// <summary>Optional first-item activation override when no flyout handles the gesture.</summary>
     public Action? OnPrimaryClick { get; init; }
-    /// <summary>Read the current check state before showing a Windows context menu.</summary>
+    /// <summary>Read the current check state before showing a Windows or macOS context menu.</summary>
     public Func<bool>? IsChecked { get; init; }
 
     /// <summary>
-    /// On the first item, supply a native Windows flyout from cached state.
+    /// On the first item, supply a native Windows or macOS flyout from cached state.
     /// Called on the tray thread. Return null to use the usual primary click.
     /// </summary>
     public Func<TrayFlyout?>? Flyout { get; init; }
 
     /// <summary>
-    /// On the first item, handle Windows primary activation with a custom popup.
+    /// On the first item, handle Windows or macOS primary activation with a custom popup.
     /// Applies when Flyout is unset. Post UI work to the renderer thread.
     /// </summary>
     public Action<TrayAnchor>? OnFlyoutClick { get; init; }
 }
 
-/// <summary>Bounds of the notification icon in signed screen pixels.</summary>
+/// <summary>Icon bounds in top-left screen coordinates, in Windows pixels or macOS points.</summary>
 public readonly record struct TrayAnchor(int Left, int Top, int Right, int Bottom)
 {
     /// <summary>Pass these coordinates directly to WindowOptions.FlyoutAnchor for web content.</summary>
@@ -32,7 +32,7 @@ public readonly record struct TrayAnchor(int Left, int Top, int Right, int Botto
 }
 
 /// <summary>
-/// A Windows status flyout with one to three buttons. Each button uses only Label and Invoke.
+/// A Windows or macOS status flyout with one to three buttons. Each button uses only Label and Invoke.
 /// Keep text short and suitable for public display. The tray copies the actions when shown.
 /// </summary>
 public sealed record TrayFlyout(string Heading, string Detail, params TrayMenuItem[] Actions)
@@ -131,7 +131,7 @@ public abstract class FrameTray : IDisposable
     public abstract bool IsVisible { get; }
 
     /// <summary>
-    /// Asynchronously refresh an open native Windows flyout. Returning null dismisses it.
+    /// Asynchronously refresh an open native Windows or macOS flyout. Returning null dismisses it.
     /// Does nothing while closed, after disposal or on other platforms.
     /// </summary>
     public void RefreshFlyout()

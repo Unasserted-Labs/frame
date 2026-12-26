@@ -31,6 +31,8 @@ internal sealed class Native : INativeWindow
     public event Action<Uri>? Popup;
     public event Action<Uri, string>? Message;
     public event Action? Closed;
+    public event Action<WindowFailure>? Failed;
+    public void Fail(WindowFailure failure) => Failed?.Invoke(failure);
     public List<string> Sent { get; } = [];
     public event Func<bool>? CloseRequested;
     public bool Visible, Focused, Suspended;

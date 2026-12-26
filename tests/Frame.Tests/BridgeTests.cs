@@ -1,0 +1,201 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Frame.Tests;
+
+[JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(string))]
+internal partial class BridgeJson : JsonSerializerContext;
+
+public class BridgeTests
+{
+    private static readonly Uri Page = new("http://127.0.0.1:8080/");
+
+    // Keep async completions on the synchronous test loop just as the native providers do.
+    private sealed class Dispatcher : IDesktopBackend
+    {
+        private readonly BlockingCollection<Action> queue = new();
+        public Native View { get; } = new();
+        public Features Features => Features.Windows | Features.DocumentMessages;
+        public bool Post(Action action) { queue.Add(action); return true; }
+        public INativeWindow Create(WindowOptions options) => View;
+        public void Stop() { }
+        public int Run(Action started, bool background) { started(); return 0; }
+
+        public void DrainUntil(Func<bool> condition)
+        {
+            while (!condition())
+            {
+                Assert.True(queue.TryTake(out var next, TimeSpan.FromSeconds(5)), "No dispatcher callback");
+                next();
+            }
+        }
+
+        public string Load()
+        {
+            View.Load(Page);
+            return JsonSerializer.Deserialize<JsonElement>(View.Sent.Last()).GetProperty("token").GetString()!;
+        }
+
+        public JsonElement Reply(int id)
+        {
+            JsonElement? result = null;
+            DrainUntil(() =>
+            {
+                foreach (var json in View.Sent)
+                {
+                    var item = JsonSerializer.Deserialize<JsonElement>(json);
+                    if (item.TryGetProperty("id", out var key) && key.GetInt32() == id)
+                    {
+                        result = item;
+                        return true;
+                    }
+                }
+                return false;
+            });
+            return result!.Value;
+        }
+
+        public void Send(string token, int id, object payload, string command = "read", int timeoutMs = 5000) =>
+            View.Receive(Page, JsonSerializer.Serialize(new { v = 2, token, id, command, payload, timeoutMs }));
+    }
+
+    [Fact]
+    public void UnknownLegacyCommandSettlesAndConsumesItsSequenceNumber()
+    {
+        var backend = new Dispatcher();
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.Open("main", new("Test", Page), w => w.Bind("read", () => "known"));
+            var token = backend.Load();
+            void Call(int id, string command) => backend.View.Receive(Page, JsonSerializer.Serialize(new { v = 1, token, id, command }));
+            Call(1, "typo");
+            Assert.Equal(JsonValueKind.Null, backend.Reply(1).GetProperty("value").ValueKind);
+            Call(1, "read");
+            Call(2, "read");
+            Assert.Equal("known", backend.Reply(2).GetProperty("value").GetString());
+            Assert.Equal(3, backend.View.Sent.Count);
+        });
+    }
+
+    [Fact]
+    public void TypedCommandsCompleteOutOfOrderAndRejectReplaysAndForeignDocuments()
+    {
+        var backend = new Dispatcher();
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
+                BridgeJson.Default.String, async (index, ct) =>
+                {
+                    Interlocked.Increment(ref calls);
+                    if (index == 1) await first.Task.WaitAsync(ct);
+                    return ui.CheckAccess ? "wrong-thread" : index.ToString();
+                }));
+            var token = backend.Load();
+            var tooLong = new string('x', 65536);
+            backend.Send(token, 1, tooLong);
+            backend.Send("invalid", 1, 4);
+            backend.View.Receive(new("http://127.0.0.1:8081/"), JsonSerializer.Serialize(new { v = 2, token, id = 1, command = "read", payload = 4, timeoutMs = 5000 }));
+            backend.Send(token, 1, 1);
+            backend.Send(token, 1, 4);
+            backend.Send(token, 2, 2);
+            Assert.Equal("2", backend.Reply(2).GetProperty("value").GetString());
+            Assert.Equal(2, backend.View.Sent.Count);
+            first.SetResult();
+            Assert.Equal("1", backend.Reply(1).GetProperty("value").GetString());
+            Assert.Equal(2, calls);
+        });
+    }
+
+    [Fact]
+    public void ErrorsAreBoundedAndNeverIncludeExceptionDetails()
+    {
+        var backend = new Dispatcher();
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
+                BridgeJson.Default.String, async (value, ct) =>
+                {
+                    if (value == 0) throw new InvalidOperationException("private");
+                    if (value == 1) await Task.Delay(Timeout.Infinite, ct);
+                    return new string('a', 65537);
+                }));
+            var token = backend.Load();
+            backend.Send(token, 1, 0, command: "missing");
+            backend.Send(token, 2, "bad");
+            backend.Send(token, 3, 0);
+            backend.Send(token, 4, 1, timeoutMs: 50);
+            backend.Send(token, 5, 2);
+            Assert.Equal("unknown_command", backend.Reply(1).GetProperty("error").GetString());
+            Assert.Equal("invalid_payload", backend.Reply(2).GetProperty("error").GetString());
+            Assert.Equal("handler_failed", backend.Reply(3).GetProperty("error").GetString());
+            Assert.Equal("timeout", backend.Reply(4).GetProperty("error").GetString());
+            Assert.Equal("response_too_large", backend.Reply(5).GetProperty("error").GetString());
+            Assert.DoesNotContain(backend.View.Sent, s => s.Contains("private"));
+        });
+    }
+
+    [Fact]
+    public void DispatcherLimitsOutstandingHandlersEvenWhenTheClientSkipsItsOwnLimit()
+    {
+        var backend = new Dispatcher();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
+                BridgeJson.Default.String, async (value, ct) =>
+                {
+                    await gate.Task.WaitAsync(ct);
+                    return "finished";
+                }));
+            var token = backend.Load();
+            for (int id = 1; id <= 33; ++id) backend.Send(token, id, id);
+            Assert.Equal("busy", backend.Reply(33).GetProperty("error").GetString());
+            gate.SetResult();
+            backend.DrainUntil(() => backend.View.Sent.Count == 34);
+        });
+    }
+
+    [Theory]
+    [InlineData("navigation")]
+    [InlineData("hash")]
+    [InlineData("abort")]
+    [InlineData("close")]
+    public void InvalidationCancelsTheWorkerAndSuppressesItsResponse(string action)
+    {
+        var backend = new Dispatcher();
+        var started = false;
+        var cancelled = false;
+        new FrameApp(backend).Run(ui =>
+        {
+            var window = ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
+                BridgeJson.Default.String, async (value, ct) =>
+                {
+                    if (value != 1) return "fresh";
+                    ui.Post(() => started = true);
+                    try { await Task.Delay(Timeout.Infinite, ct); }
+                    finally { ui.Post(() => cancelled = true); }
+                    return "private";
+                }));
+            var token = backend.Load();
+            backend.Send(token, 1, 1);
+            backend.DrainUntil(() => started);
+            if (action == "navigation")
+            {
+                token = backend.Load();
+                backend.Send(token, 1, 2);
+                Assert.Equal("fresh", backend.Reply(1).GetProperty("value").GetString());
+            }
+            else if (action == "hash") Assert.True(backend.View.Navigate(new Uri(Page, "#next")));
+            else if (action == "abort")
+                backend.View.Receive(Page, JsonSerializer.Serialize(new { v = 2, token, id = 2, cancel = 1 }));
+            else window.Close();
+
+            backend.DrainUntil(() => cancelled);
+            Assert.Equal(action == "navigation" ? 3 : 1, backend.View.Sent.Count);
+        });
+    }
+}

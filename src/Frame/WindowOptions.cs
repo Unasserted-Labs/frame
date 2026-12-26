@@ -1,5 +1,14 @@
 namespace Frame;
 
+/// <summary>Policy for website data such as cookies and local storage.</summary>
+public enum WebStorage
+{
+    /// <summary>Use private browsing. Windows may share session data within a process.</summary>
+    Ephemeral,
+    /// <summary>Use the engine's persistent profile. Use a stable app identity and document origin.</summary>
+    Persistent
+}
+
 /// <summary>Policy for user close and <see cref="FrameWindow.Dismiss"/>. Explicit Close always destroys the window.</summary>
 public enum CloseBehavior
 {
@@ -31,13 +40,17 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public StatusPanel? Panel { get; private init; }
     /// <summary>How long Adaptive keeps a dismissed window. Defaults to five seconds, up to one day.</summary>
     public TimeSpan Retention { get; init; } = TimeSpan.FromSeconds(5);
+    /// <summary>Deadline for the first document, including browser initialization. Does not time frontend mounting.</summary>
+    public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(60);
     /// <summary>Minimum width when resizing.</summary>
     public int MinWidth { get; init; } = 320;
     /// <summary>Minimum height when resizing.</summary>
     public int MinHeight { get; init; } = 240;
     /// <summary>Optional initial screen coordinates. Leave unset to use platform placement.</summary>
     public (int X, int Y)? Position { get; init; }
-    /// <summary>Windows notification icon bounds in signed screen pixels. The popup uses logical Width and Height.</summary>
+    /// <summary>Website data is ephemeral by default. This is separate from window retention.</summary>
+    public WebStorage Storage { get; init; }
+    /// <summary>Notification icon bounds from the tray callback, in platform coordinates. The popup uses logical Width and Height.</summary>
     public (int Left, int Top, int Right, int Bottom)? FlyoutAnchor { get; init; }
     /// <summary>Request a window without a system frame.</summary>
     public bool Borderless { get; init; }
@@ -85,6 +98,9 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
         ArgumentOutOfRangeException.ThrowIfLessThan(MinHeight, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(Width, MinWidth);
         ArgumentOutOfRangeException.ThrowIfLessThan(Height, MinHeight);
+        if (StartupTimeout <= TimeSpan.Zero || StartupTimeout > TimeSpan.FromDays(1))
+            throw new ArgumentOutOfRangeException(nameof(StartupTimeout));
+        if (!Enum.IsDefined(Storage)) throw new ArgumentOutOfRangeException(nameof(Storage));
         if (!Enum.IsDefined(OnClose)) throw new ArgumentOutOfRangeException(nameof(OnClose));
         if (OnClose == CloseBehavior.Adaptive && (Retention <= TimeSpan.Zero || Retention > TimeSpan.FromDays(1)))
             throw new ArgumentOutOfRangeException(nameof(Retention));

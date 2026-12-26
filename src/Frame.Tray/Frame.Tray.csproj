@@ -1,8 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Standalone notification area menus and Windows flyouts for .NET background processes.</Description>
+    <Description>Standalone notification area menus and native Windows and macOS flyouts for .NET background processes.</Description>
+    <MacTrayDir>$(MSBuildProjectDirectory)/obj/tray/$(Configuration)</MacTrayDir>
+    <MacTrayDir Condition="'$(FrameRuntimeAssetsPath)' != ''">$(FrameRuntimeAssetsPath)/tools/macos</MacTrayDir>
+    <Python Condition="'$(Python)' == ''">python3</Python>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Frame.Tests" />
   </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) or '$(FrameRuntimeAssetsPath)' != ''">
+    <None Include="$(MacTrayDir)/frame_tray" Link="frame_tray" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true"
+          Pack="true" PackagePath="tools/macos/" />
+    <None Update="UnassertedLabs.Frame.Tray.targets" Pack="true" PackagePath="buildTransitive/" />
+  </ItemGroup>
+  <Target Name="BuildMacTray" BeforeTargets="PrepareForBuild"
+          Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$(FrameRuntimeAssetsPath)' == ''"
+          Inputs="../../native/macos-tray.m;../../native/macos-notifications.h;../../eng/native.py"
+          Outputs="$(MacTrayDir)/frame_tray">
+    <MakeDir Directories="$(MacTrayDir)" />
+    <Exec Command="&quot;$(Python)&quot; ../../eng/native.py &quot;$(MacTrayDir)/frame_tray&quot;" />
+  </Target>
 </Project>

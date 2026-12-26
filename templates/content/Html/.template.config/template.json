@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Unasserted Labs",
+  "classifications": ["Desktop", "FRAME", "Html"],
+  "identity": "UnassertedLabs.Frame.Html",
+  "name": "FRAME desktop with Html",
+  "shortName": "frame-html",
+  "sourceName": "FrameStarter",
+  "preferNameDirectory": true,
+  "tags": { "language": "C#", "type": "project" }
+}

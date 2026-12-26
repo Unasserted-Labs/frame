@@ -16,6 +16,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/native/Policy/Policy.csproj" />
+    <Project Path="tests/native/Recovery/Recovery.csproj" />
     <Project Path="tests/Frame.Tests/Frame.Tests.csproj" />
   </Folder>
 </Solution>

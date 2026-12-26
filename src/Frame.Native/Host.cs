@@ -7,7 +7,7 @@ namespace Frame;
 internal enum HostEvent
 {
     Started = 1, Dispatch, Navigating, Loading, Loaded, Popup, Message, Closed,
-    Failed, CloseRequest, Hidden, Shown, PanelAction, CheckDocument
+    Failed, CloseRequest, Hidden, Shown, PanelAction, CheckDocument, LoadFailed, RendererExited, Quit
 }
 
 internal enum Command
@@ -20,7 +20,7 @@ internal struct HostOptions
 {
     public nint Title, Source, Icon, UserAgent;
     public int Width, Height, MinWidth, MinHeight, X, Y, Positioned, Borderless;
-    public int Flyout, AnchorRight, AnchorBottom;
+    public int Flyout, AnchorRight, AnchorBottom, Ephemeral;
 }
 
 internal static partial class Host

@@ -7,9 +7,9 @@ public sealed class DesktopSession : IDisposable
 {
     /// <summary>Exit code a renderer can return to request shutdown of the entire session.</summary>
     public const int QuitRequested = 42;
-    /// <summary>Optional Windows primary-click content. Return a cached snapshot without blocking the tray thread.</summary>
+    /// <summary>Optional Windows or macOS primary-click content. Return a cached snapshot without blocking the tray thread.</summary>
     public Func<TrayFlyout?>? Flyout { get; set; }
-    /// <summary>Ask the Windows tray thread to refresh a visible flyout without opening a new one.</summary>
+    /// <summary>Ask the tray thread to refresh a visible flyout without opening a new one.</summary>
     public void RefreshFlyout() => tray?.RefreshFlyout();
 
     /// <summary>Optional private launch line factory for a compact view on primary tray activation.</summary>
@@ -256,7 +256,17 @@ public sealed class DesktopSession : IDisposable
     }
 
     /// <summary>After the initial launch line, only focus is valid. EOF ends the renderer.</summary>
-    public static void WatchOwner(FrameApp app, FrameWindow main) => _ = Task.Run(() =>
+    public static void WatchOwner(FrameApp app, FrameWindow main)
+    {
+#if !FRAME_PROBE
+        // Command-Q is an explicit application quit, unlike closing a single
+        // renderer window. Standalone apps still exit normally with code zero.
+        if (app.Provider is NativeBackend native) native.QuitExitCode = QuitRequested;
+#endif
+        _ = Task.Run(() => ReadOwner(app, main));
+    }
+
+    private static void ReadOwner(FrameApp app, FrameWindow main)
     {
         try
         {
@@ -265,7 +275,7 @@ public sealed class DesktopSession : IDisposable
         }
         catch (IOException) { }
         app.Post(app.Exit);
-    });
+    }
 
     private static void Close(Process child)
     {

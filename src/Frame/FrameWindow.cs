@@ -4,7 +4,7 @@ namespace Frame;
 public sealed partial class FrameWindow
 {
     private readonly FrameApp app;
-    private readonly INativeWindow native;
+    private INativeWindow native;
     private readonly Action remove;
     private readonly WindowOptions options;
     internal WindowOptions Options => options;
@@ -24,13 +24,31 @@ public sealed partial class FrameWindow
         this.native = native;
         this.options = options;
         this.remove = remove;
+        Subscribe();
+    }
+
+    private void Subscribe()
+    {
+        native.Failed += OnFailure;
         native.Closed += Detach;
         native.CloseRequested += RequestClose;
         native.Navigating += Navigate;
-        native.Loading += Loading;
-        native.Loaded += Loaded;
+        native.Loading += OnCommit;
+        native.Loaded += OnLoaded;
         native.Popup += Popup;
         native.Message += Receive;
+    }
+
+    private void Unsubscribe()
+    {
+        native.Failed -= OnFailure;
+        native.Closed -= Detach;
+        native.CloseRequested -= RequestClose;
+        native.Navigating -= Navigate;
+        native.Loading -= OnCommit;
+        native.Loaded -= OnLoaded;
+        native.Popup -= Popup;
+        native.Message -= Receive;
     }
 
     internal void Detach()
@@ -38,14 +56,10 @@ public sealed partial class FrameWindow
         if (IsClosed) return;
         IsClosed = true;
         CancelExpiry();
-        native.Closed -= Detach;
-        native.CloseRequested -= RequestClose;
-        native.Navigating -= Navigate;
-        native.Loading -= Loading;
-        native.Loaded -= Loaded;
-        native.Popup -= Popup;
-        native.Message -= Receive;
+        StopDeadline();
+        Unsubscribe();
         token = null;
+        CancelRequests();
         commands.Clear();
         remove();
         Closed?.Invoke();

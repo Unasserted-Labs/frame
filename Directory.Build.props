@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0-dev.8</Version>
+    <Version>0.1.0-dev.9</Version>
     <Authors>Unasserted Labs</Authors>
     <RepositoryUrl>https://github.com/Unasserted-Labs/frame</RepositoryUrl>
     <PackageId>UnassertedLabs.$(MSBuildProjectName)</PackageId>

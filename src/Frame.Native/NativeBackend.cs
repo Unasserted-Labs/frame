@@ -13,10 +13,12 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
     private Action? startup;
     private ExceptionDispatchInfo? failure;
     private bool background, stopping;
+    private bool userQuit;
+    internal int QuitExitCode { get; set; }
 
     public Features Features => Features.Windows | Features.MultipleWindows | Features.Dialogs |
         Features.DocumentMessages | Features.StatusPanels |
-        (OperatingSystem.IsWindows() ? Features.WebFlyouts : Features.None) | (notifications ? Features.Notifications : Features.None);
+        (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? Features.WebFlyouts : Features.None) | (notifications ? Features.Notifications : Features.None);
 
     public int Run(Action started, bool background)
     {
@@ -39,7 +41,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
             }
             else Pump();
             failure?.Throw();
-            return 0;
+            return userQuit ? QuitExitCode : 0;
         }
         finally { Volatile.Write(ref active, 0); }
     }
@@ -115,6 +117,9 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
                 break;
             case HostEvent.Dispatch:
                 dispatcher.Dispatch();
+                break;
+            case HostEvent.Quit:
+                userQuit = true;
                 break;
             case HostEvent.Failed:
                 throw new InvalidOperationException(Marshal.PtrToStringUTF8(data) ?? "Platform WebView failed.");

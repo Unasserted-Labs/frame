@@ -62,6 +62,18 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Policy
           "${run[@]}" dotnet run -c Release --no-build --project samples/Compact -- --smoke
+      - name: Recover from HTTP 503 and exercise concurrent typed commands
+        shell: bash
+        run: |
+          run=()
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
+      - name: Check AppKit status item, actions and helper lifetime
+        if: runner.os == 'macOS'
+        run: |
+          dotnet run -c Release --no-build --project samples/Tray -- --smoke
+          python3 tests/native/macos.py
       - name: Cancel the native folder picker
         if: runner.os == 'Linux'
         run: xvfb-run -a bash -c 'openbox & sleep 1; bash tests/native/picker.sh'
@@ -84,8 +96,8 @@ jobs:
         run: xvfb-run -a dotnet run -c Release --no-build --project samples/React -- --smoke
       - if: runner.os != 'Linux'
         run: dotnet run -c Release --no-build --project samples/React -- --smoke
-      - name: Exercise a React flyout with WebView2
-        if: runner.os == 'Windows'
+      - name: Exercise a React flyout with WebView2 or WKWebView
+        if: runner.os != 'Linux'
         run: dotnet run -c Release --no-build --project samples/React -- --tray --smoke
       - name: Publish the browser-free notification area sample with Native AOT
         if: runner.os == 'Windows'
@@ -107,13 +119,41 @@ jobs:
           if-no-files-found: error
       - run: python eng/pack.py
       - if: runner.os == 'Linux'
-        run: xvfb-run -a python eng/verify-package.py
+        run: xvfb-run -a python eng/verify-package.py --templates
       - if: runner.os != 'Linux'
-        run: python eng/verify-package.py
+        run: python eng/verify-package.py --templates
       - uses: actions/upload-artifact@v4
         with:
           name: frame-development-feed-${{ runner.os }}
           path: artifacts/feed/*.nupkg
+          if-no-files-found: error
+
+  distribution:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frame-development-feed-*
+          path: artifacts/platforms
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config xvfb xauth
+      - run: python eng/pack.py artifacts/universal --platforms artifacts/platforms
+      - run: xvfb-run -a python eng/verify-package.py --feed artifacts/universal --cross --templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frame-universal-feed
+          path: artifacts/universal/*.nupkg
           if-no-files-found: error
 
   compatibility:
@@ -140,7 +180,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
         first: [baseline, candidate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -148,7 +188,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 0ac5e3358656e1234abf1ac9b57f95666b10da99
+          ref: 9abb9cf171f410e88c094da8596805c73206c1ab
           path: artifacts/control
       - uses: actions/setup-dotnet@v4
         with:
@@ -169,6 +209,9 @@ jobs:
             run=(xvfb-run -a)
             exe=Background
             rid=linux-x64
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            exe=Background
+            rid=osx-arm64
           fi
           dotnet publish artifacts/control/samples/Background -r "$rid" -c Release --self-contained false -o artifacts/before
           dotnet publish samples/Background -r "$rid" -c Release --self-contained false -o artifacts/after
@@ -181,6 +224,8 @@ jobs:
           exe=Compact.exe
           if [[ "$RUNNER_OS" == Linux ]]; then
             run=(xvfb-run -a)
+            exe=Compact
+          elif [[ "$RUNNER_OS" == macOS ]]; then
             exe=Compact
           fi
           dotnet publish samples/Compact -c Release --self-contained false -o artifacts/compact

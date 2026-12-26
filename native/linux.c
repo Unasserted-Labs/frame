@@ -204,13 +204,18 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         WebKitResponsePolicyDecision *response = (WebKitResponsePolicyDecision *)decision;
         allow = web.webkit_response_policy_decision_is_mime_type_supported(response);
-        if (allow && web.webkit_response_policy_decision_is_main_frame_main_resource(response)) {
+        if (web.webkit_response_policy_decision_is_main_frame_main_resource(response)) {
             // Recheck the final URI after redirects. An error page must not
             // inherit a document challenge simply because its URI is trusted.
             WebKitURIResponse *resource = web.webkit_response_policy_decision_get_response(response);
             const char *uri = web.webkit_uri_response_get_uri(resource);
-            allow = web.webkit_uri_response_get_status_code(resource) < 400 &&
-                    uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
+            guint status = web.webkit_uri_response_get_status_code(resource);
+            if (status >= 400 || !allow) {
+                char code[12];
+                g_snprintf(code, sizeof(code), "%u", status);
+                emit(id, FRAME_LOAD_FAILED, uri, status >= 400 ? code : NULL);
+                allow = FALSE;
+            } else allow = uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
         }
     }
     if (allow && find(id) && !stopping) web.webkit_policy_decision_use(decision);
@@ -247,7 +252,7 @@ static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const ch
     if (w) w->committed = FALSE;
     if (!g_error_matches(error, web.webkit_network_error_quark(), WEBKIT_NETWORK_ERROR_CANCELLED) &&
         !g_error_matches(error, web.webkit_policy_error_quark(), WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
-        emit(id, FRAME_FAILED, NULL, "WebKit could not load the desktop document.");
+        emit(id, FRAME_LOAD_FAILED, uri, NULL);
     return TRUE;
 }
 
@@ -255,7 +260,7 @@ static void terminated(WebKitWebView *view, WebKitWebProcessTerminationReason re
 {
     (void)view;
     (void)reason;
-    emit(id, FRAME_FAILED, NULL, "The WebKit content process terminated.");
+    emit(id, FRAME_RENDERER_EXITED, NULL, NULL);
 }
 
 static void message_received(WebKitUserContentManager *manager, WebKitJavascriptResult *result, gpointer id)
@@ -267,9 +272,9 @@ static void message_received(WebKitUserContentManager *manager, WebKitJavascript
     GBytes *bytes = web.jsc_value_to_string_as_bytes(value);
     gsize size;
     const char *raw = g_bytes_get_data(bytes, &size);
-    // The managed protocol accepts <=512 UTF-16 code units. Reject embedded
+    // The managed protocol accepts <=65536 UTF-16 code units. Reject embedded
     // NULs so truncation at the ABI cannot turn malformed input into JSON.
-    if (size && size <= 2048 && g_utf8_validate(raw, (gssize)size, NULL)) {
+    if (size && size <= 3 * 65536 && g_utf8_validate(raw, (gssize)size, NULL)) {
         if (w->trace_start) {
             trace(id, "first-message");
             w->trace_start = 0;
@@ -325,7 +330,8 @@ int frame_open(uint64_t number, const frame_options *options)
         g_object_unref(manager);
         return 0;
     }
-    WebKitWebView *view = (WebKitWebView *)web.webkit_web_view_new_with_user_content_manager(manager);
+    WebKitWebView *view = g_object_new(web.webkit_web_view_get_type(),
+        "user-content-manager", manager, "is-ephemeral", options->ephemeral != 0, NULL);
     g_object_unref(manager);
     WebKitSettings *settings = web.webkit_web_view_get_settings(view);
     web.webkit_settings_set_enable_developer_extras(settings, FALSE);

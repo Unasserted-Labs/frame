@@ -17,7 +17,11 @@
     <InternalsVisibleTo Include="Frame.Tests" />
     <PackageDownload Include="Microsoft.Web.WebView2" Version="[$(WebViewSDK)]" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <None Include="$(NativeDir)/$(NativeFile)" Link="$(NativeFile)" CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(NativeRid)/native/" />
+          CopyToPublishDirectory="PreserveNewest" Pack="false" />
+    <None Update="$(NativeDir)/$(NativeFile)" Condition="'$(FrameRuntimeAssetsPath)' == ''"
+          Pack="true" PackagePath="runtimes/$(NativeRid)/native/" />
+    <None Include="$(FrameRuntimeAssetsPath)/runtimes/**/*" Condition="'$(FrameRuntimeAssetsPath)' != ''"
+          Pack="true" PackagePath="runtimes/%(RecursiveDir)%(Filename)%(Extension)" />
     <NativeSource Include="../../native/*;../../eng/native.py;$(MSBuildProjectFullPath)" />
   </ItemGroup>
   <!-- Validate even when a host for a previous, local build is up to date. -->

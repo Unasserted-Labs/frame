@@ -12,6 +12,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
     public event Action<Uri>? Popup;
     public event Action<Uri, string>? Message;
     public event Action? Closed;
+    public event Action<WindowFailure>? Failed;
     public event Func<bool>? CloseRequested;
 
     internal void Attach()
@@ -25,6 +26,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         var pos = options.Position.GetValueOrDefault();
         HostOptions args = new()
         {
+            Ephemeral = options.Storage == WebStorage.Ephemeral ? 1 : 0,
             Width = options.Width, Height = options.Height, MinWidth = options.MinWidth,
             MinHeight = options.MinHeight, X = pos.X, Y = pos.Y,
             Positioned = options.Position.HasValue ? 1 : 0, Borderless = options.Borderless ? 1 : 0
@@ -66,6 +68,18 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         if (kind == HostEvent.PanelAction && options.Panel is { } panel)
             return backend.Post(() => { if (!closed) panel.Invoke(); }) ? 1 : 0;
         if (kind is HostEvent.Hidden or HostEvent.Shown) return 1;
+        if (kind is HostEvent.LoadFailed or HostEvent.RendererExited)
+        {
+            // Never close or recreate a control inside WebView2/WebKit's callback.
+            var version = ++generation;
+            var failure = new WindowFailure(kind == HostEvent.LoadFailed
+                ? WindowFailureKind.Navigation : WindowFailureKind.RendererExited,
+                int.TryParse(data, out int status) && status is >= 400 and <= 599 ? status : null);
+            return backend.Post(() =>
+            {
+                if (!closed && version == generation) Failed?.Invoke(failure);
+            }) ? 1 : 0;
+        }
         if (options.Panel != null || !Uri.TryCreate(source, UriKind.Absolute, out var uri)) return 0;
         switch (kind)
         {

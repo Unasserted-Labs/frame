@@ -47,7 +47,7 @@
     X(webkit_web_view_get_settings) \
     X(webkit_web_view_get_uri) \
     X(webkit_web_view_load_uri) \
-    X(webkit_web_view_new_with_user_content_manager) \
+    X(webkit_web_view_get_type) \
     X(webkit_web_view_set_zoom_level)
 
 typedef struct {

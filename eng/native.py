@@ -1,4 +1,4 @@
-"""Build the host for the local RID. Run via Frame.Native.csproj."""
+"""Build the platform host or macOS status item companion."""
 from pathlib import Path
 from subprocess import check_output, run
 import os
@@ -18,10 +18,15 @@ if sys.platform == 'linux':
          '-Wl,-z,defs', '-o', out, src / 'linux.c', *shlex.split(flags),
          *shlex.split(libs), '-ldl'], check=True)
 elif sys.platform == 'darwin':
-    run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-O2', '-fvisibility=hidden',
-         '-mmacosx-version-min=12.0', '-dynamiclib', '-framework', 'AppKit',
-         '-framework', 'WebKit', '-framework', 'Foundation',
-         '-install_name', '@rpath/' + out.name, '-o', out, src / 'macos.m'], check=True)
+    flags = ['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-O2', '-fvisibility=hidden',
+             '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=12.0',
+             '-framework', 'AppKit', '-framework', 'Foundation',
+             '-framework', 'UserNotifications', '-o', out]
+    if out.name == 'frame_tray':
+        run([*flags, src / 'macos-tray.m'], check=True)
+    else:
+        run([*flags, '-dynamiclib', '-framework', 'WebKit',
+             '-install_name', '@rpath/' + out.name, src / 'macos.m'], check=True)
 elif sys.platform == 'win32':
     sdk = Path(sys.argv[2]).resolve() / 'build/native'
     arch = 'arm64' if platform.machine().lower() == 'arm64' else 'x64'

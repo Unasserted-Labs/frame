@@ -43,8 +43,8 @@ internal static class Program
         if (smoke) deadline.CancelAfter(TimeSpan.FromSeconds(30));
 
         var trayMode = args.Contains("--tray");
-        if (trayMode && !OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("The web flyout sample requires Windows.");
+        if (trayMode && !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
+            throw new PlatformNotSupportedException("The web flyout sample requires Windows or macOS.");
         FrameTray? tray = null;
         var desktop = FrameDesktop.Create("FrameReact", background: trayMode);
         int code;
@@ -102,7 +102,7 @@ internal static class Program
                     });
                 });
             }
-            // Windows build agents can exercise WebView2 without an Explorer taskbar.
+            // Exercise the WebView even on build agents without an interactive taskbar.
             if (smoke) { Toggle(new(500, 500, 520, 520)); return; }
             tray = FrameTray.Create("FRAME React", [
                 new TrayMenuItem("Open workspace", () => ui.Post(OpenWorkspace))

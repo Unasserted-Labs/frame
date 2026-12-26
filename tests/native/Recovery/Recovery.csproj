@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Frame.Desktop/Frame.Desktop.csproj" />
+    <ProjectReference Include="../../../src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

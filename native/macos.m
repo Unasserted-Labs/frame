@@ -6,10 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "frame.h"
+#import "macos-notifications.h"
 
 @class FRSurface;
 static NSMutableDictionary<NSNumber *, FRSurface *> *windows;
-static WKWebsiteDataStore *dataStore;
+static WKWebsiteDataStore *ephemeralStore;
 static NSOpenPanel *picker;
 static frame_callback callback;
 static void *context;
@@ -42,9 +43,40 @@ static BOOL localURL(NSURL *url, NSURL *source) {
 - (BOOL)canBecomeMainWindow { return YES; }
 @end
 
+// The status item may live in the companion process. A borderless, transient
+// panel can anchor directly to its screen rect without a dummy owner window.
+@interface FRWebFlyout : NSPanel
+@property(nonatomic) NSRect anchor;
+- (void)place;
+- (void)dismiss;
+@end
+
+@implementation FRWebFlyout
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+- (void)place {
+    NSScreen *screen = NSScreen.mainScreen;
+    for (NSScreen *candidate in NSScreen.screens)
+        if (NSIntersectsRect(candidate.frame, _anchor)) { screen = candidate; break; }
+    NSRect work = NSInsetRect(screen.visibleFrame, 6, 6);
+    NSSize size = self.frame.size;
+    CGFloat x = NSMidX(_anchor) - size.width / 2;
+    CGFloat y = NSMinY(_anchor) - 6 - size.height;
+    [self setFrameOrigin:NSMakePoint(MAX(NSMinX(work), MIN(x, NSMaxX(work) - size.width)),
+                                    MAX(NSMinY(work), MIN(y, NSMaxY(work) - size.height)))];
+}
+- (void)dismiss {
+    if (self.visible && [self.delegate windowShouldClose:self]) [self close];
+}
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown && event.keyCode == 53) { [self dismiss]; return; }
+    [super sendEvent:event];
+}
+@end
+
 @interface FRSurface : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property(nonatomic) uint64_t key;
-@property(nonatomic, strong) FRWindow *window;
+@property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *source, *approved;
 @property(nonatomic, strong) WKNavigation *commit;
@@ -62,12 +94,21 @@ static BOOL localURL(NSURL *url, NSURL *source) {
     emit(_key, visible ? FRAME_SHOWN : FRAME_HIDDEN, nil, nil);
 }
 - (void)show {
+    if ([_window isKindOfClass:FRWebFlyout.class]) [(FRWebFlyout *)_window place];
     if (_window.miniaturized) [_window deminiaturize:nil];
     if (@available(macOS 14.0, *)) [NSApp activate];
     else [NSApp activateIgnoringOtherApps:YES];
     [_window makeKeyAndOrderFront:nil];
     if (_web) [_window makeFirstResponder:_web];
     [self visibility:YES];
+}
+- (void)windowDidResignKey:(NSNotification *)note {
+    if (![_window isKindOfClass:FRWebFlyout.class] || picker) return;
+    // Do not tear down WKWebView during AppKit focus negotiation.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.live && self.visible && !self.window.keyWindow && !picker)
+            [(FRWebFlyout *)self.window dismiss];
+    });
 }
 - (void)windowDidMiniaturize:(NSNotification *)note { [self visibility:NO]; }
 - (void)windowDidDeminiaturize:(NSNotification *)note { [self visibility:YES]; }
@@ -117,6 +158,8 @@ static BOOL localURL(NSURL *url, NSURL *source) {
 - (void)webView:(WKWebView *)view decidePolicyForNavigationResponse:(WKNavigationResponse *)response
         decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
     WKNavigationResponsePolicy policy = WKNavigationResponsePolicyCancel;
+    BOOL failed = NO;
+    NSString *status = nil;
     @try {
         NSURL *url = response.response.URL;
         BOOL httpError = [response.response isKindOfClass:NSHTTPURLResponse.class] &&
@@ -125,9 +168,14 @@ static BOOL localURL(NSURL *url, NSURL *source) {
         if (self.live && response.forMainFrame && response.canShowMIMEType && !httpError &&
             localURL(url, _source) && ([url isEqual:_approved] || [self authorize:url]))
             policy = WKNavigationResponsePolicyAllow;
-        else if (response.forMainFrame) _approved = nil;
+        else if (response.forMainFrame) {
+            failed = _approved != nil && (httpError || !response.canShowMIMEType);
+            if (httpError) status = @(((NSHTTPURLResponse *)response.response).statusCode).stringValue;
+            _approved = nil;
+        }
     } @catch (NSException *error) { policy = WKNavigationResponsePolicyCancel; }
     decide(policy);
+    if (failed && self.live) emit(_key, FRAME_LOAD_FAILED, response.response.URL, status);
 }
 - (WKWebView *)webView:(WKWebView *)view createWebViewWithConfiguration:(WKWebViewConfiguration *)config
         forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
@@ -150,15 +198,20 @@ static BOOL localURL(NSURL *url, NSURL *source) {
     if (_commit != navigation || !_commit) return;
     _commit = nil;
     if (self.live && error.code != NSURLErrorCancelled)
-        emit(_key, FRAME_FAILED, nil, @"WKWebView document load failed.");
+        emit(_key, FRAME_LOAD_FAILED, view.URL, nil);
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    if (self.live && _approved && !_ready && error.code != NSURLErrorCancelled)
-        emit(_key, FRAME_FAILED, nil, @"WKWebView could not open the local document.");
+    if (self.live && _approved && error.code != NSURLErrorCancelled) {
+        NSURL *failed = _approved;
+        _approved = nil;
+        emit(_key, FRAME_LOAD_FAILED, failed, nil);
+    }
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
     _ready = NO;
-    if (self.live) emit(_key, FRAME_FAILED, nil, @"WebKit content process exited.");
+    _approved = nil;
+    _commit = nil;
+    if (self.live) emit(_key, FRAME_RENDERER_EXITED, nil, nil);
 }
 - (void)webView:(WKWebView *)view requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
         initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type
@@ -174,7 +227,7 @@ static BOOL localURL(NSURL *url, NSURL *source) {
         ![message.name isEqualToString:@"frame"] || ![message.body isKindOfClass:NSString.class]) return;
     NSString *payload = message.body;
     NSURL *sender = message.frameInfo.request.URL;
-    if (!payload.length || payload.length > 512 || !localURL(sender, _source) ||
+    if (!payload.length || payload.length > 65536 || !localURL(sender, _source) ||
         !localURL(_web.URL, _source) || [payload rangeOfString:@"\0"].location != NSNotFound) return;
     emit(_key, FRAME_MESSAGE, sender, payload);
 }
@@ -187,6 +240,7 @@ static BOOL localURL(NSURL *url, NSURL *source) {
 @implementation FRApplicationDelegate
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return NO; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+    emit(0, FRAME_QUIT, nil, nil);
     frame_stop();
     return NSTerminateCancel;
 }
@@ -245,7 +299,7 @@ int frame_run(void *ctx, frame_callback fn, const char *app_name, int notificati
             callback = NULL;
             context = NULL;
             windows = nil;
-            dataStore = nil;
+            ephemeralStore = nil;
         }
         return ok;
     }
@@ -276,14 +330,24 @@ void frame_stop(void) {
     });
 }
 
-static FRSurface *createSurface(uint64_t key, NSString *title, int width, int height, BOOL borderless) {
+static FRSurface *createSurface(uint64_t key, NSString *title, int width, int height, BOOL borderless, BOOL flyout) {
     if (!key || !running || !title.length || windows[@(key)] || width <= 0 || height <= 0) return nil;
     NSWindowStyleMask style = borderless ? NSWindowStyleMaskBorderless :
         NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
     FRSurface *s = [FRSurface new];
     s.key = key;
-    s.window = [[FRWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
-        styleMask:style backing:NSBackingStoreBuffered defer:NO];
+    NSRect rect = NSMakeRect(0, 0, width, height);
+    if (flyout) {
+        FRWebFlyout *panel = [[FRWebFlyout alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless
+            backing:NSBackingStoreBuffered defer:NO];
+        panel.level = NSPopUpMenuWindowLevel;
+        panel.hidesOnDeactivate = NO;
+        panel.excludedFromWindowsMenu = YES;
+        panel.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorMoveToActiveSpace |
+            NSWindowCollectionBehaviorFullScreenAuxiliary;
+        s.window = panel;
+    } else s.window = [[FRWindow alloc] initWithContentRect:rect styleMask:style
+        backing:NSBackingStoreBuffered defer:NO];
     if (!s.window) return nil;
     s.window.releasedWhenClosed = NO;
     s.window.title = title;
@@ -300,19 +364,24 @@ int frame_open(uint64_t key, const frame_options *o) {
     @try {
         NSURL *url = [NSURL URLWithString:string(o->source)];
         if (!localURL(url, nil)) return 0;
-        s = createSurface(key, string(o->title), o->width, o->height, o->borderless != 0);
+        s = createSurface(key, string(o->title), o->width, o->height, o->borderless != 0, o->flyout != 0);
         if (!s) return 0;
         s.source = url;
         s.window.contentMinSize = NSMakeSize(o->min_width, o->min_height);
-        if (o->positioned) [s.window setFrameTopLeftPoint:NSMakePoint(o->x,
-            NSMaxY(NSScreen.screens.firstObject.frame) - o->y)];
+        CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+        if (o->flyout) {
+            ((FRWebFlyout *)s.window).anchor = NSMakeRect(o->x, top - o->anchor_bottom,
+                (CGFloat)o->anchor_right - o->x, (CGFloat)o->anchor_bottom - o->y);
+        } else if (o->positioned) [s.window setFrameTopLeftPoint:NSMakePoint(o->x, top - o->y)];
         if (o->icon) {
             NSImage *icon = [[NSImage alloc] initWithContentsOfFile:string(o->icon)];
             if (icon) NSApp.applicationIconImage = icon;
         }
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-        if (!dataStore) dataStore = WKWebsiteDataStore.nonPersistentDataStore;
-        config.websiteDataStore = dataStore;
+        if (o->ephemeral) {
+            if (!ephemeralStore) ephemeralStore = WKWebsiteDataStore.nonPersistentDataStore;
+            config.websiteDataStore = ephemeralStore;
+        } else config.websiteDataStore = WKWebsiteDataStore.defaultDataStore;
         config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
         config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
         s.web = [[WKWebView alloc] initWithFrame:s.window.contentView.bounds configuration:config];
@@ -335,7 +404,7 @@ int frame_panel(uint64_t key, const char *title, const char *text, const char *a
     if (!NSThread.isMainThread || !text || !action) return 0;
     FRSurface *s = nil;
     @try {
-        s = createSurface(key, string(title), 380, 150, NO);
+        s = createSurface(key, string(title), 380, 150, NO, NO);
         if (!s) return 0;
         s.window.contentMinSize = NSMakeSize(320, 140);
         NSView *box = s.window.contentView;
@@ -374,6 +443,7 @@ int frame_command_window(uint64_t key, int command, int a, int b, const char *da
                 if (a <= 0 || b <= 0) return 0;
                 [window setContentSize:NSMakeSize(MAX(a, window.contentMinSize.width),
                                                   MAX(b, window.contentMinSize.height))];
+                if ([window isKindOfClass:FRWebFlyout.class]) [(FRWebFlyout *)window place];
                 break;
             case FRAME_CLOSE: [window close]; break;
             case FRAME_SEND: {
@@ -429,14 +499,6 @@ void frame_free(char *value) { free(value); }
 int frame_notify(const char *title, const char *message) {
     if (!NSThread.isMainThread || !running || !notificationsEnabled || !title || !message) return 0;
     @try {
-        // Unbundled .NET apps have no UNUserNotificationCenter identity. Match
-        // Frame.Tray's best-effort delivery, passing user strings only as argv.
-        NSTask *task = [NSTask new];
-        task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/osascript"];
-        task.arguments = @[@"-l", @"JavaScript", @"-e",
-            @"function run(a){const app=Application.currentApplication();app.includeStandardAdditions=true;"
-             "app.displayNotification(a[1],{withTitle:a[0]});}", @"--", string(title), string(message)];
-        task.standardInput = task.standardOutput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
-        return [task launchAndReturnError:NULL] ? 1 : 0;
+        return frNotify(string(title), string(message));
     } @catch (NSException *error) { return 0; }
 }

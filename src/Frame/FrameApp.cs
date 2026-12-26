@@ -6,6 +6,9 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
     private readonly IDesktopBackend backend = backend ?? throw new ArgumentNullException(nameof(backend));
     private readonly Dictionary<string, FrameWindow> windows = new(StringComparer.Ordinal);
     private int entered;
+    private bool unhandledFailure;
+    internal IDesktopBackend Provider => backend;
+    internal void ReportUnhandledFailure() => unhandledFailure = true;
     private volatile int thread;
     private volatile bool stopping;
 
@@ -26,12 +29,13 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
         CancellationTokenRegistration registration = default;
         try
         {
-            return backend.Run(() =>
+            var result = backend.Run(() =>
             {
                 thread = Environment.CurrentManagedThreadId;
                 registration = cancellation.Register(() => Post(Exit));
                 if (!cancellation.IsCancellationRequested) start(this);
             }, background);
+            return result == 0 && unhandledFailure ? 1 : result;
         }
         finally
         {
@@ -87,7 +91,7 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
         try
         {
             configure?.Invoke(window);
-            window.Show();
+            window.Start();
             return window;
         }
         catch { window.Detach(); throw; }

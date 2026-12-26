@@ -90,7 +90,7 @@ struct Window : std::enable_shared_from_this<Window> {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> web;
     UINT64 navigation = 0;
-    bool committed = false, ready = false;
+    bool committed = false, ready = false, ephemeral = false;
     using Clock = std::chrono::steady_clock;
     Clock::time_point traceStart{};
 
@@ -340,15 +340,26 @@ void Window::bindNavigation() {
                 UINT64 current = 0;
                 BOOL ok = FALSE;
                 check(args->get_NavigationId(&current));
-                if (!w.committed || current != w.navigation) return;
+                if (current != w.navigation) return;
+                const bool committed = w.committed;
                 w.committed = false;
                 check(args->get_IsSuccess(&ok));
-                if (!ok) return;
+                if (!ok) {
+                    COREWEBVIEW2_WEB_ERROR_STATUS reason{};
+                    check(args->get_WebErrorStatus(&reason));
+                    if (reason == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) return;
+                }
                 ComPtr<ICoreWebView2NavigationCompletedEventArgs2> response;
                 check(args->QueryInterface(IID_PPV_ARGS(&response)));
                 int status = 0;
                 check(response->get_HttpStatusCode(&status));
-                if (status >= 400) return;
+                if (!ok || status >= 400) {
+                    w.ready = false;
+                    loop->send(w.id, FRAME_LOAD_FAILED, nullptr,
+                        status >= 400 ? std::to_string(status).c_str() : nullptr);
+                    return;
+                }
+                if (!committed) return;
                 w.trace("finished");
                 ComText source;
                 check(sender->get_Source(&source.value));
@@ -367,7 +378,7 @@ void Window::bindBridge() {
                 if (!w.ready) return;
                 ComText source, message;
                 if (FAILED(args->TryGetWebMessageAsString(&message.value)) ||
-                    !message.value || wcsnlen(message.value, 513) > 512) return;
+                    !message.value || wcsnlen(message.value, 65537) > 65536) return;
                 check(args->get_Source(&source.value));
                 if (w.traceStart != Clock::time_point{}) {
                     w.trace("first-message");
@@ -413,8 +424,10 @@ void Window::bindBrowserPolicy() {
                 COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
                 check(args->get_ProcessFailedKind(&kind));
                 if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
-                    kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED)
-                    fail(w.id, "WebView2 process exited unexpectedly.");
+                    kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
+                    w.ready = w.committed = false;
+                    loop->send(w.id, FRAME_RENDERER_EXITED);
+                }
             });
         }).Get(), &token));
 }
@@ -433,8 +446,7 @@ void Window::attach(ICoreWebView2Environment* environment) {
     if (attaching || closed || panel) return;
     trace("environment-ready");
     attaching = true;
-    check(environment->CreateCoreWebView2Controller(handle,
-        Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+    auto completed = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
         [weak = weak_from_this()](HRESULT hr, ICoreWebView2Controller* controller) -> HRESULT {
             const auto w = weak.lock();
             if (!w || w->closed || !loop || loop->stopping) {
@@ -456,7 +468,17 @@ void Window::attach(ICoreWebView2Environment* environment) {
                     controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 if (!window.visible && window.suspendRequested) window.requestSuspend();
             });
-        }).Get()));
+        });
+    if (ephemeral) {
+        ComPtr<ICoreWebView2Environment10> factory;
+        check(environment->QueryInterface(IID_PPV_ARGS(&factory)));
+        ComPtr<ICoreWebView2ControllerOptions> settings;
+        check(factory->CreateCoreWebView2ControllerOptions(&settings));
+        check(settings->put_IsInPrivateModeEnabled(TRUE));
+        check(factory->CreateCoreWebView2ControllerWithOptions(handle, settings.Get(), completed.Get()));
+    } else {
+        check(environment->CreateCoreWebView2Controller(handle, completed.Get()));
+    }
 }
 
 // Create the browser lazily. The panel and an idle message loop don't start
@@ -651,6 +673,7 @@ int openWindow(uint64_t id, const frame_options& o, const char* text, const char
     w->minHeight = o.min_height;
     w->panel = action != nullptr;
     w->flyout = o.flyout != 0;
+    w->ephemeral = o.ephemeral != 0;
     w->anchor = {o.x, o.y, o.anchor_right, o.anchor_bottom};
     const auto title = wide(o.title);
     loop->windows.emplace(id, w);

@@ -19,45 +19,103 @@
       }
     }
   };
-  let token, id = 0, pending;
+  const pending = new Map();
+  let token, id = 0;
+
+  function error(code) {
+    return Object.assign(new Error('FRAME: ' + code), { name: 'FrameError', code });
+  }
+
+  function invalidate() {
+    token = undefined;
+    for (const task of pending.values()) task.finish('cancelled');
+  }
+
   channel.receiveMessage(raw => {
     let reply;
     try { reply = JSON.parse(raw); } catch { return; }
-    if (reply?.v !== 1) return;
-    if (typeof reply.token === 'string') {
-      pending?.finish(null);
+    if (reply?.v === 1 && typeof reply.token === 'string') {
+      invalidate();
       token = reply.token;
       window.dispatchEvent(new Event('frame-ready'));
-    } else if (token && reply.resumed === true) {
+    } else if (token && reply?.v === 1 && reply.resumed === true) {
       window.dispatchEvent(new Event('frame-resumed'));
-    } else if (pending && reply.id === pending.id) {
-      pending.finish(typeof reply.value === 'string' ? reply.value : null);
+    } else {
+      const task = pending.get(reply?.id);
+      if (!task || task.version !== reply.v) return;
+      if (reply.v === 1) task.finish(null, typeof reply.value === 'string' ? reply.value : null);
+      else if (typeof reply.error === 'string') task.finish(reply.error);
+      else if (Object.prototype.hasOwnProperty.call(reply, 'value')) task.finish(null, reply.value);
     }
   });
+
+  // Validate the actual serialized shape, including the result of any toJSON methods.
+  // Invalid wire envelopes are deliberately ignored by the native side.
+  function fitsDepth(value, depth = 1) {
+    if (value === null || typeof value !== 'object') return true;
+    return depth < 32 && Object.values(value).every(child => fitsDepth(child, depth + 1));
+  }
+
+  function send(version, command, payload, timeoutMs, signal) {
+    const fail = code => version === 1 ? Promise.resolve(null) : Promise.reject(error(code));
+    if (!token) return fail('not_ready');
+    if (pending.size >= 32) return fail('busy');
+    if (typeof command !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(command)) return fail('invalid_command');
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+        (signal != null && !(signal instanceof AbortSignal))) return fail('invalid_options');
+    if (signal?.aborted) return fail('cancelled');
+
+    const request = { v: version, id: ++id, token, command };
+    if (version === 2) {
+      if (payload == null || typeof payload === 'function' || typeof payload === 'symbol') return fail('invalid_payload');
+      request.payload = payload;
+      request.timeoutMs = timeoutMs;
+    }
+    let raw;
+    try { raw = JSON.stringify(request); } catch { return fail('invalid_payload'); }
+    // A custom serializer may have called into the bridge again.
+    if (request.id !== id || request.token !== token || signal?.aborted) return fail('cancelled');
+    if (raw.length > 65536) return fail('request_too_large');
+    if (version === 2) {
+      const input = JSON.parse(raw).payload;
+      if (input == null || !fitsDepth(input)) return fail('invalid_payload');
+    }
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => cancel('timeout'), timeoutMs);
+      const abort = () => cancel('cancelled');
+      function finish(code, value) {
+        if (!pending.delete(request.id)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        if (!code) resolve(value);
+        else if (version === 1) resolve(null);
+        else reject(error(code));
+      }
+      function cancel(code) {
+        finish(code);
+        if (version === 2 && token === request.token) {
+          try { channel.sendMessage(JSON.stringify({ v: 2, id: ++id, token, cancel: request.id })); }
+          catch { /* The host also enforces the deadline. */ }
+        }
+      }
+      pending.set(request.id, { version, finish, cancel, href: location.href });
+      signal?.addEventListener('abort', abort, { once: true });
+      try { channel.sendMessage(raw); }
+      catch { finish('transport_unavailable'); }
+    });
+  }
+
   window.frameDesktop = Object.freeze({
     get ready() { return Boolean(token); },
-    call(command) {
-      if (!token || pending || typeof command !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(command))
-        return Promise.resolve(null);
-      return new Promise(resolve => {
-        const timer = setTimeout(() => finish(null), 120000);
-        function finish(value) {
-          clearTimeout(timer);
-          pending = undefined;
-          resolve(value);
-        }
-        pending = { id: ++id, finish, href: location.href };
-        try {
-          channel.sendMessage(JSON.stringify({ v: 1, id, token, command }));
-        } catch {
-          // A closing transport can reject the send synchronously.
-          finish(null);
-        }
-      });
+    call(command) { return send(1, command, undefined, 120000); },
+    invoke(command, payload, { timeoutMs = 30000, signal } = {}) {
+      return send(2, command, payload, timeoutMs, signal);
     }
   });
   addEventListener('hashchange', () => {
-    if (pending && pending.href !== location.href) pending.finish(null);
+    for (const task of pending.values())
+      if (task.href !== location.href) task.cancel('cancelled');
   });
-  addEventListener('pagehide', () => { token = undefined; pending?.finish(null); });
+  addEventListener('pagehide', invalidate);
 })();

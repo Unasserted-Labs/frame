@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Frame;
 
@@ -17,38 +18,53 @@ public static class FrameScript
     }
 }
 
+internal readonly record struct BridgeRequest(long Id, string Command, JsonElement Payload = default,
+    int TimeoutMs = 0, long CancelId = 0)
+{
+    public bool Typed => TimeoutMs != 0;
+}
+
 // Keep JSON transport independent of the window and of any application command handlers.
 internal static class BridgeProtocol
 {
-    internal const int MaxMessageLength = 512;
+    internal const int MaxMessageLength = 65_536;
     internal const int MaxCommandLength = 64;
+    internal const int MaxConcurrent = 32;
 
-    internal static bool TryReadRequest(string message, string token, long lastRequest, out long id, out string command)
+    internal static bool TryReadRequest(string message, string token, long lastRequest, out BridgeRequest request)
     {
-        id = 0;
-        command = string.Empty;
+        request = default;
         if (message is not { Length: > 0 and <= MaxMessageLength }) return false;
-
         try
         {
-            using var data = JsonDocument.Parse(message, new JsonDocumentOptions { MaxDepth = 2 });
-            var request = data.RootElement;
-            if (request.ValueKind != JsonValueKind.Object || request.EnumerateObject().Count() != 4)
-                return false;
-            if (!request.TryGetProperty("v", out var version) || version.ValueKind != JsonValueKind.Number ||
-                !version.TryGetInt32(out var v) || v != 1)
-                return false;
-            if (!request.TryGetProperty("id", out var number) || number.ValueKind != JsonValueKind.Number ||
-                !number.TryGetInt64(out id) || id <= lastRequest)
-                return false;
-            if (!request.TryGetProperty("token", out var proof) || proof.ValueKind != JsonValueKind.String ||
-                !proof.ValueEquals(token))
-                return false;
-            if (!request.TryGetProperty("command", out var name) || name.ValueKind != JsonValueKind.String)
-                return false;
+            using var data = JsonDocument.Parse(message, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+            var root = data.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("v", out var version) || !version.TryGetInt32(out var v) || v is not (1 or 2) ||
+                !root.TryGetProperty("id", out var number) || !number.TryGetInt64(out var id) ||
+                id <= lastRequest || id > 9_007_199_254_740_991L ||
+                !root.TryGetProperty("token", out var proof) || !proof.ValueEquals(token)) return false;
 
-            command = name.GetString()!;
-            return command.Length is > 0 and <= MaxCommandLength;
+            if (v == 2 && root.GetPropertyCount() == 4 && root.TryGetProperty("cancel", out var target) &&
+                target.TryGetInt64(out var cancelId) && cancelId > 0 && cancelId < id)
+            {
+                request = new(id, string.Empty, CancelId: cancelId);
+                return true;
+            }
+
+            if (!root.TryGetProperty("command", out var name) || name.GetString() is not { Length: > 0 and <= MaxCommandLength } command ||
+                !command.All(char.IsAsciiLetterOrDigit)) return false;
+            if (v == 1)
+            {
+                if (message.Length > 512 || root.GetPropertyCount() != 4) return false;
+                request = new(id, command);
+                return true;
+            }
+            if (root.GetPropertyCount() != 6 || !root.TryGetProperty("payload", out var payload) ||
+                !root.TryGetProperty("timeoutMs", out var timeout) || !timeout.TryGetInt32(out var ms) ||
+                ms is < 1 or > 120_000) return false;
+            request = new(id, command, payload.Clone(), ms);
+            return true;
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
         {
@@ -59,7 +75,24 @@ internal static class BridgeProtocol
 
     // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
     internal static string Challenge(string token) => Encode(token, 0, null);
-    internal static string Reply(long id, string? value) => Encode(null, id, value);
+    internal static string Reply(long id, string? value) => Encode(null, id, value is { Length: > MaxMessageLength } ? null : value);
+    internal static string Error(long id, string error) => $$"""{"v":2,"id":{{id}},"error":"{{error}}"}""";
+
+    internal static string Result<T>(long id, T value, JsonTypeInfo<T> type)
+    {
+        var data = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(data))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("v", 2);
+            writer.WriteNumber("id", id);
+            writer.WritePropertyName("value");
+            JsonSerializer.Serialize(writer, value, type);
+            writer.WriteEndObject();
+        }
+        return data.WrittenCount <= MaxMessageLength
+            ? Encoding.UTF8.GetString(data.WrittenSpan) : Error(id, "response_too_large");
+    }
 
     private static string Encode(string? challenge, long id, string? value)
     {
@@ -76,6 +109,6 @@ internal static class BridgeProtocol
             }
             writer.WriteEndObject();
         }
-        return Encoding.UTF8.GetString(data.WrittenSpan);
+        return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : Reply(id, null);
     }
 }
