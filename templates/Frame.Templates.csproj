@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageType>Template</PackageType>
+    <Description>FRAME project templates for React and local HTML desktop applications.</Description>
+    <PackageTags>dotnet-new;templates;desktop;react;webview</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="content/**/*" Exclude="**/bin/**;**/obj/**;**/node_modules/**;**/dist/**"
+             Pack="true" PackagePath="content/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Keep the example UI and dependency lockfile identical to the smoke-tested sample. -->
+    <Content Include="../samples/React/index.html;../samples/React/main.tsx;../samples/React/desktop.ts;../samples/React/style.css;../samples/React/package.json;../samples/React/package-lock.json;../samples/React/tsconfig.json"
+             Pack="true" PackagePath="content/React/" />
+    <Content Include="../src/Frame/Frame.js" Pack="true" PackagePath="content/Html/frame.js" />
+  </ItemGroup>
+  <Target Name="PinTemplateVersion" BeforeTargets="_GetPackageFiles">
+    <WriteLinesToFile File="$(IntermediateOutputPath)FrameVersion.props" Overwrite="true"
+      Lines="&lt;Project&gt;&lt;PropertyGroup&gt;&lt;FrameVersion&gt;$(Version)&lt;/FrameVersion&gt;&lt;/PropertyGroup&gt;&lt;/Project&gt;" />
+    <ItemGroup>
+      <Content Include="$(IntermediateOutputPath)FrameVersion.props" Pack="true"
+               PackagePath="content/React/;content/Html/" />
+    </ItemGroup>
+  </Target>
+</Project>

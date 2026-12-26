@@ -1,13 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsPackable>true</IsPackable>
     <Description>FRAME desktop runtime with the default platform implementation.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Frame.Tests" />
     <ProjectReference Include="../Frame/Frame.csproj" />
     <ProjectReference Include="../Frame.Tray/Frame.Tray.csproj" />
-    <ProjectReference Include="../Frame.PhotinoX/Frame.PhotinoX.csproj" PrivateAssets="compile;contentfiles;build;analyzers" Condition="'$(FrameProbe)' != 'true'" />
+    <ProjectReference Include="../Frame.Native/Frame.Native.csproj" PrivateAssets="compile;contentfiles;build;analyzers" Condition="'$(FrameProbe)' != 'true'" />
   </ItemGroup>
   <ItemGroup Condition="'$(FrameProbe)' == 'true'">
     <Compile Include="../../tests/Probe.cs" />

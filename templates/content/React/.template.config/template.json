@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Unasserted Labs",
+  "classifications": ["Desktop", "FRAME", "React"],
+  "identity": "UnassertedLabs.Frame.React",
+  "name": "FRAME desktop with React",
+  "shortName": "frame-react",
+  "sourceName": "FrameStarter",
+  "preferNameDirectory": true,
+  "tags": { "language": "C#", "type": "project" }
+}

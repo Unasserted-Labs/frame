@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="FrameVersion.props" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
+    <None Update="index.html;frame.js;app.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

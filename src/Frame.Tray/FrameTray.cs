@@ -3,10 +3,53 @@ using System.Diagnostics;
 
 namespace Frame;
 
+/// <summary>One public menu label and a synchronous command. Post any UI work to its dispatcher.</summary>
 public sealed record TrayMenuItem(string Label, Action Invoke)
 {
+    /// <summary>Optional first-item activation override when no flyout handles the gesture.</summary>
     public Action? OnPrimaryClick { get; init; }
+    /// <summary>Read the current check state before showing a Windows or macOS context menu.</summary>
     public Func<bool>? IsChecked { get; init; }
+
+    /// <summary>
+    /// On the first item, supply a native Windows or macOS flyout from cached state.
+    /// Called on the tray thread. Return null to use the usual primary click.
+    /// </summary>
+    public Func<TrayFlyout?>? Flyout { get; init; }
+
+    /// <summary>
+    /// On the first item, handle Windows or macOS primary activation with a custom popup.
+    /// Applies when Flyout is unset. Post UI work to the renderer thread.
+    /// </summary>
+    public Action<TrayAnchor>? OnFlyoutClick { get; init; }
+}
+
+/// <summary>Icon bounds in top-left screen coordinates, in Windows pixels or macOS points.</summary>
+public readonly record struct TrayAnchor(int Left, int Top, int Right, int Bottom)
+{
+    /// <summary>Pass these coordinates directly to WindowOptions.FlyoutAnchor for web content.</summary>
+    public (int Left, int Top, int Right, int Bottom) Bounds => (Left, Top, Right, Bottom);
+}
+
+/// <summary>
+/// A Windows or macOS status flyout with one to three buttons. Each button uses only Label and Invoke.
+/// Keep text short and suitable for public display. The tray copies the actions when shown.
+/// </summary>
+public sealed record TrayFlyout(string Heading, string Detail, params TrayMenuItem[] Actions)
+{
+    internal TrayFlyout Snapshot()
+    {
+        FrameTray.CheckLabel(Heading);
+        ArgumentNullException.ThrowIfNull(Detail);
+        if (Detail.Length > 255 || Detail.Any(char.IsControl))
+            throw new ArgumentException("Use a single-line detail of at most 255 characters.", nameof(Detail));
+        ArgumentNullException.ThrowIfNull(Actions);
+        if (Actions.Length is < 1 or > 3)
+            throw new ArgumentException("A flyout needs one to three actions.", nameof(Actions));
+        var copy = Actions.ToArray();
+        foreach (var button in copy) FrameTray.CheckItem(button);
+        return this with { Actions = copy };
+    }
 }
 
 /// <summary>
@@ -41,18 +84,18 @@ public abstract class FrameTray : IDisposable
         CheckLabel(title);
         CheckLabel(linuxIcon);
         if (macLabel != null) CheckLabel(macLabel);
-        foreach (var item in menu)
-        {
-            ArgumentNullException.ThrowIfNull(item);
-            ArgumentNullException.ThrowIfNull(item.Invoke);
-            CheckLabel(item.Label);
-        }
+        foreach (var item in menu) CheckItem(item);
 
         FrameTray tray = OperatingSystem.IsWindows() && Environment.Is64BitProcess
             ? new WindowsTray(title, menu, windowsIcon, notificationItem)
             : OperatingSystem.IsLinux() ? new LinuxTray(title, menu, linuxIcon)
             : OperatingSystem.IsMacOS() ? new MacTray(title, menu, macLabel ?? title)
             : throw new PlatformNotSupportedException("Requires 64-bit Windows, Linux with GTK 3 or macOS.");
+        return StartTray(tray);
+    }
+
+    internal static FrameTray StartTray(FrameTray tray)
+    {
         try { tray.Start(); return tray; }
         catch (Exception ex)
         {
@@ -62,7 +105,14 @@ public abstract class FrameTray : IDisposable
         }
     }
 
-    private static void CheckLabel(string label)
+    internal static void CheckItem(TrayMenuItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(item.Invoke);
+        CheckLabel(item.Label);
+    }
+
+    internal static void CheckLabel(string label)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         if (label.Length > 127 || label.Any(char.IsControl))
@@ -77,7 +127,19 @@ public abstract class FrameTray : IDisposable
         catch (Exception ex) { Trace.TraceError("Tray command failed ({0}).", ex.GetType().Name); }
     }
 
+    /// <summary>Whether the OS has registered or embedded the tray item. Linux embedding is asynchronous.</summary>
     public abstract bool IsVisible { get; }
+
+    /// <summary>
+    /// Asynchronously refresh an open native Windows or macOS flyout. Returning null dismisses it.
+    /// Does nothing while closed, after disposal or on other platforms.
+    /// </summary>
+    public void RefreshFlyout()
+    {
+        if (!Disposed) RequestRefresh();
+    }
+
+    private protected virtual void RequestRefresh() { }
 
     /// <summary>Returns whether the OS accepted the request. System settings can suppress delivery.</summary>
     public bool TryNotify(string message)
@@ -105,6 +167,7 @@ public abstract class FrameTray : IDisposable
     private protected abstract bool Notify(string message);
     private protected abstract void Stop();
 
+    /// <summary>Remove the icon, dismiss any flyout and stop the platform tray loop.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) == 0) Stop();

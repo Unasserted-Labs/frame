@@ -2,13 +2,15 @@ using System.Runtime.InteropServices;
 
 namespace Frame;
 
+/// <summary>Position compact windows within a monitor's usable work area.</summary>
 public static class TrayPlacement
 {
-    // Anchor to the activating pointer, keeping the panel inside its monitor's work area.
+    /// <summary>Place the window above and to the left of the pointer, clamping its origin to the work area.</summary>
     public static (int X, int Y) Clamp(int x, int y, int left, int top, int right, int bottom, int width, int height)
         => (Math.Clamp(x - width, left, Math.Max(left, right - width)),
             Math.Clamp(y - height, top, Math.Max(top, bottom - height)));
 
+    /// <summary>Get a position on the pointer's Windows monitor, or null if placement is unavailable.</summary>
     public static (int X, int Y)? NearPointer(int width, int height)
     {
         if (OperatingSystem.IsWindows() && GetCursorPos(out var p))

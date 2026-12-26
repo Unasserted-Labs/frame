@@ -6,6 +6,8 @@ internal sealed class Backend : IDesktopBackend
     public List<Native> Windows { get; } = [];
     public int Stops;
     public bool Running;
+    public event Func<bool>? QuitRequested;
+    public void UserQuit() { if (QuitRequested?.Invoke() != false) Stop(); }
     public int Run(Action started, bool background)
     {
         Running = true;
@@ -31,9 +33,17 @@ internal sealed class Native : INativeWindow
     public event Action<Uri>? Popup;
     public event Action<Uri, string>? Message;
     public event Action? Closed;
+    public event Action<WindowFailure>? Failed;
+    public void Fail(WindowFailure failure) => Failed?.Invoke(failure);
     public List<string> Sent { get; } = [];
-    public bool Visible, Focused;
+    public event Func<bool>? CloseRequested;
+    public bool Visible, Focused, Suspended;
+    public void Suspend() => Suspended = true;
+    public void Resume() => Suspended = false;
+    public void UserClose() { if (CloseRequested?.Invoke() != false) Close(); }
     public string? Choose(Picker type) => null;
+    public Func<string?, string?>? OnSaveFile;
+    public string? ChooseSaveFile(string? suggestedName) => OnSaveFile?.Invoke(suggestedName);
     public bool Navigate(Uri uri) => Navigating?.Invoke(uri) == true;
     public void Commit(Uri uri) => Loading?.Invoke(uri);
     public void Finish(Uri uri) => Loaded?.Invoke(uri);

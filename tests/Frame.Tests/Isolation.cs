@@ -2,12 +2,20 @@ namespace Frame.Tests;
 
 public class Isolation
 {
-    [Fact]
-    public void CoreDoesNotReferenceAWebHostOrBackend()
+    [Theory]
+    [InlineData(typeof(FrameApp))]
+    [InlineData(typeof(FrameTray))]
+    [InlineData(typeof(NativeDispatcher), "Frame")]
+    [InlineData(typeof(DesktopHosting), "Frame")]
+    [InlineData(typeof(FrameDesktop), "Frame", "Frame.Tray", "Frame.Native")]
+    public void PackagesOnlyDependOnTheirOwnLayer(Type entry, params string[] allowed)
     {
-        var core = System.Reflection.Assembly.Load("Frame");
-        Assert.DoesNotContain(core.GetReferencedAssemblies(), a =>
-            a.Name!.Contains("Photino") || a.Name.Contains("AspNetCore"));
+        var references = entry.Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToArray();
+        Assert.DoesNotContain(references, name => name.Contains("Photino", StringComparison.OrdinalIgnoreCase));
+        if (entry != typeof(DesktopHosting))
+            Assert.DoesNotContain(references, name => name.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal));
+        foreach (var name in references.Where(name => name == "Frame" || name.StartsWith("Frame.", StringComparison.Ordinal)))
+            Assert.Contains(name, allowed);
     }
 
     [Fact]

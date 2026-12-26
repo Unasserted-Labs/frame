@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'none'; base-uri 'none'">
+<title>FRAME workspace</title>
+<style>
+  body { background:#10221e; color:#effbf4; font:17px/1.5 system-ui; margin:10vw }
+  button { background:#99efc5; color:#10221e; font:inherit; padding:.5rem 1rem; border:0; border-radius:.5rem }
+</style>
+<h1>Workspace</h1>
+<p>Dismiss this view and reopen it from the native panel within five seconds.</p>
+<p id="activity" role="status"></p>
+<button id="dismiss">Dismiss</button>
+<script src="frame.js"></script>
+<script>
+  const statusLine = document.getElementById("activity");
+  let visits = 0;
+  function acknowledge(command) {
+    statusLine.textContent = "Visits to this document · " + (++visits);
+    requestAnimationFrame(() => requestAnimationFrame(() => frameDesktop.call(command)));
+  }
+  addEventListener("frame-ready", () => acknowledge("mounted"));
+  addEventListener("frame-resumed", () => acknowledge("resumed"));
+  document.getElementById("dismiss").onclick = () => frameDesktop.call("dismiss");
+</script>

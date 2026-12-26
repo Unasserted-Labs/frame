@@ -3,12 +3,18 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0-dev.6</Version>
+    <Version>0.1.0-dev.10</Version>
     <Authors>Unasserted Labs</Authors>
     <RepositoryUrl>https://github.com/Unasserted-Labs/frame</RepositoryUrl>
     <PackageId>UnassertedLabs.$(MSBuildProjectName)</PackageId>
     <IsPackable>false</IsPackable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <!-- Applying this via the command line to all ProjectReferences would
+       also try to restore an old version of the new platform package. -->
+  <PropertyGroup Condition="'$(FrameValidateProject)' == '$(MSBuildProjectName)'">
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>0.1.0-dev.6</PackageValidationBaselineVersion>
   </PropertyGroup>
 </Project>

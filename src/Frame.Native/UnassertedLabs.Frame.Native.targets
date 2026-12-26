@@ -1,0 +1,9 @@
+<Project>
+  <!-- Also distribute the license texts alongside single-file publishes. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Link="licenses/FRAME.txt"
+          CopyToPublishDirectory="PreserveNewest" Pack="false" ExcludeFromSingleFile="true" />
+    <None Include="$(MSBuildThisFileDirectory)../licenses/WebView2-*.txt" Link="licenses/%(Filename)%(Extension)"
+          CopyToPublishDirectory="PreserveNewest" Pack="false" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+</Project>

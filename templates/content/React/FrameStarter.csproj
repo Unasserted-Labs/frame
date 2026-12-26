@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="FrameVersion.props" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
+    <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[$(FrameVersion)]" />
+  </ItemGroup>
+  <Target Name="InstallFrontend" Inputs="package.json;package-lock.json" Outputs="node_modules/.package-lock.json">
+    <Exec Command="npm ci --no-audit --no-fund" />
+  </Target>
+  <!-- Let Vite resolve its full dependency graph, including deleted files and public assets.
+       Collect the new output before the SDK tracks files for incremental build/publish cleanup. -->
+  <Target Name="BuildFrontend" BeforeTargets="AssignTargetPaths" DependsOnTargets="InstallFrontend"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="npm run build" />
+    <ItemGroup>
+      <BuiltAsset Include="dist/**/*" />
+      <Content Include="@(BuiltAsset)" Link="wwwroot/%(BuiltAsset.RecursiveDir)%(BuiltAsset.Filename)%(BuiltAsset.Extension)"
+               CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    </ItemGroup>
+  </Target>
+</Project>

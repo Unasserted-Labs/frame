@@ -1,22 +1,11 @@
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Frame;
 
-public static class FrameScript
-{
-    public static string Source { get; } = Read();
-
-    private static string Read()
-    {
-        using var reader = new StreamReader(typeof(FrameScript).Assembly.GetManifestResourceStream("Frame.js")!);
-        return reader.ReadToEnd();
-    }
-}
-
 public sealed partial class FrameWindow
 {
-    private readonly Dictionary<string, Func<string?>> commands = new(StringComparer.Ordinal);
+    private readonly record struct Command(Func<string?>? Sync = null, AsyncCommand? Async = null);
+    private readonly Dictionary<string, Command> commands = new(StringComparer.Ordinal);
     private string? token;
     private long lastRequest;
     private bool busy;
@@ -27,24 +16,22 @@ public sealed partial class FrameWindow
     /// <summary>Register a zero-argument command during window configuration. Only strings or null cross back.</summary>
     public void Bind(string command, Func<string?> handler)
     {
+        ArgumentNullException.ThrowIfNull(handler);
+        Register(command, new(Sync: handler));
+    }
+
+    private void Register(string command, Command handler)
+    {
         app.VerifyAccess();
         ObjectDisposedException.ThrowIf(IsClosed, this);
-        ArgumentNullException.ThrowIfNull(handler);
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
-        if (!app.Features.HasFlag(Features.DocumentMessages)) throw new NotSupportedException();
-        if (command.Length > 64 || !command.All(char.IsAsciiLetterOrDigit))
+        if (options.Panel != null || !app.Features.HasFlag(Features.DocumentMessages)) throw new NotSupportedException();
+        if (command.Length > BridgeProtocol.MaxCommandLength || !command.All(char.IsAsciiLetterOrDigit))
             throw new ArgumentException("Use short alphanumeric command names.", nameof(command));
         commands.Add(command, handler);
     }
 
-    private bool Allowed(Uri target)
-    {
-        var page = options.Source;
-        if (IsClosed || target is not { IsAbsoluteUri: true } || target.UserInfo.Length != 0) return false;
-        if (page.IsFile) return target.IsFile && target == page;
-        return target.Scheme == page.Scheme && target.Host == page.Host && target.Port == page.Port &&
-            (target.AbsolutePath == page.AbsolutePath || options.AdditionalPaths.Contains(target.AbsolutePath));
-    }
+    private bool Allowed(Uri target) => !IsClosed && options.AllowsDocument(target);
 
     private void Popup(Uri target)
     {
@@ -61,6 +48,7 @@ public sealed partial class FrameWindow
     {
         if (!Allowed(target)) { pending = null; return false; }
         navigation++;
+        CancelRequests();
         // Uri equality ignores the fragment. This is the same document even when several
         // anchors are followed between messages.
         if (document != null && document == target && document.Fragment != target.Fragment)
@@ -75,6 +63,7 @@ public sealed partial class FrameWindow
     private void Loading(Uri target)
     {
         navigation++;
+        CancelRequests();
         // The old document has gone, even if the replacement fails to finish.
         document = pending = null;
         token = null;
@@ -95,39 +84,40 @@ public sealed partial class FrameWindow
             // only to the top-level JS context. Never allow frames in a privileged document.
             lastRequest = 0;
             token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            native.Send(JsonSerializer.Serialize(new { v = 1, token }));
+            native.Send(BridgeProtocol.Challenge(token));
         }
         Ready?.Invoke();
     }
 
     private void Receive(Uri source, string message)
     {
-        if (token is not { } current || busy || !Allowed(source) || message is not { Length: > 0 and <= 512 }) return;
+        if (token is not { } current || !Allowed(source)) return;
         // A history update before a hash change can also change the query without
         // committing. Require the reported destination and proof from the existing page.
         if (pending != null && (source.AbsoluteUri != pending.AbsoluteUri || document?.Fragment == source.Fragment)) return;
-        long id;
-        Func<string?>? handler;
-        try
-        {
-            using var data = JsonDocument.Parse(message, new JsonDocumentOptions { MaxDepth = 2 });
-            var request = data.RootElement;
-            if (request.ValueKind != JsonValueKind.Object || request.EnumerateObject().Count() != 4 ||
-                !request.TryGetProperty("v", out var version) || version.ValueKind != JsonValueKind.Number ||
-                !version.TryGetInt32(out var v) || v != 1 ||
-                !request.TryGetProperty("id", out var number) || number.ValueKind != JsonValueKind.Number ||
-                !number.TryGetInt64(out id) || id <= lastRequest ||
-                !request.TryGetProperty("token", out var proof) || proof.ValueKind != JsonValueKind.String ||
-                !proof.ValueEquals(current) ||
-                !request.TryGetProperty("command", out var name) || name.ValueKind != JsonValueKind.String ||
-                !commands.TryGetValue(name.GetString()!, out handler)) return;
-        }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException) { return; }
+        if (!BridgeProtocol.TryReadRequest(message, current, lastRequest, out var request)) return;
 
         document = source;
         pending = null;
+        lastRequest = request.Id;
+        if (request.CancelId != 0)
+        {
+            CancelRequest(request.CancelId);
+            return;
+        }
+        commands.TryGetValue(request.Command, out var command);
+        if (request.Typed)
+        {
+            DispatchAsyncCommand(request, command.Async);
+            return;
+        }
+        if (busy || command.Sync is not { } handler)
+        {
+            // A missing command or nested modal picker must not strand an authenticated caller.
+            native.Send(BridgeProtocol.Reply(request.Id, null));
+            return;
+        }
         var started = navigation;
-        lastRequest = id;
         busy = true;
         try
         {
@@ -136,7 +126,7 @@ public sealed partial class FrameWindow
             catch (Exception) { value = null; } // Native exception text can contain local paths.
             // A modal picker can pump a nested event loop. Re-check document lifetime after it returns.
             if (!IsClosed && token == current && started == navigation)
-                native.Send(JsonSerializer.Serialize(new { v = 1, id, value }));
+                native.Send(BridgeProtocol.Reply(request.Id, value));
         }
         finally { busy = false; }
     }

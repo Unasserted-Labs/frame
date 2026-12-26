@@ -10,22 +10,34 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Queued Mac jobs can exhaust the normal 15-minute limit before acquiring a runner.
+    timeout-minutes: ${{ matrix.os == 'macos-26' && 30 || 15 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet restore
-      - run: dotnet build -c Release --no-restore
-      - run: dotnet test -c Release --no-build
       - name: Install system WebView
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 xvfb xauth openbox xdotool x11-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config xvfb xauth openbox xdotool x11-utils
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet restore
+      - run: dotnet build -c Release --no-restore
+      - run: dotnet test -c Release --no-build
+        env:
+          FRAME_FLYOUT_RESULTS: ${{ runner.temp }}/flyout.ndjson
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: frame-native-flyout
+          path: ${{ runner.temp }}/flyout.ndjson
+          if-no-files-found: error
       - name: Native window lifetime on Linux
         if: runner.os == 'Linux'
         run: |
@@ -37,7 +49,42 @@ jobs:
           dotnet run -c Release --no-build --project samples/Minimal -- --smoke
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run -c Release --no-build --project samples/Multiple
-      - name: Cancel the native folder picker
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/native/save-file.py
+      - name: Native window lifetime on macOS
+        if: runner.os == 'macOS'
+        run: |
+          dotnet run -c Release --no-build --project samples/Minimal -- --smoke
+          dotnet run -c Release --no-build --project samples/Multiple
+      - name: Check real document policy and adaptive lifetime
+        shell: bash
+        env:
+          FRAME_TRACE_STARTUP: '1'
+        run: |
+          run=()
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Policy
+          "${run[@]}" dotnet run -c Release --no-build --project samples/Compact -- --smoke
+      - name: Recover from HTTP 503 and exercise concurrent typed commands
+        shell: bash
+        run: |
+          run=()
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
+      - name: Isolate WebView2 renderer exits and profile creation failures
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install psutil==7.2.2
+          python tests/native/renderer.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run -c Release --no-build --project tests/native/Recovery -- --blocked-profile
+      - name: Check AppKit status item, actions and helper lifetime
+        if: runner.os == 'macOS'
+        run: |
+          dotnet run -c Release --no-build --project samples/Tray -- --smoke
+          python3 tests/native/macos.py
+      - name: Exercise native folder and Save As dialogs
         if: runner.os == 'Linux'
         run: xvfb-run -a bash -c 'openbox & sleep 1; bash tests/native/picker.sh'
       - name: Test native tray actions and disposal
@@ -49,6 +96,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: node tests/bridge.mjs
       - name: Build the React sample
         run: |
           npm --prefix samples/React ci --no-audit
@@ -56,13 +104,38 @@ jobs:
           dotnet build samples/React -c Release
       - if: runner.os == 'Linux'
         run: xvfb-run -a dotnet run -c Release --no-build --project samples/React -- --smoke
-      - if: runner.os == 'Windows'
+      - if: runner.os != 'Linux'
         run: dotnet run -c Release --no-build --project samples/React -- --smoke
+      - name: Exercise a React flyout with WebView2 or WKWebView
+        if: runner.os != 'Linux'
+        run: dotnet run -c Release --no-build --project samples/React -- --tray --smoke
+      - name: Publish the browser-free notification area sample with Native AOT
+        if: runner.os == 'Windows'
+        run: |
+          dotnet publish samples/Tray -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot-tray
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Get-Process explorer -ErrorAction SilentlyContinue) { ./artifacts/aot-tray/Tray.exe --smoke }
+      - name: Install, launch twice and uninstall a per-user Windows application
+        if: runner.os == 'Windows'
+        run: ./tests/native/installer.ps1
+      - name: Launch and relaunch an ad-hoc signed self-contained Mac bundle
+        if: runner.os == 'macOS'
+        run: |
+          dotnet publish samples/Minimal -c Release -r osx-arm64 --self-contained true -o artifacts/mac
+          python3 eng/release/bundle-macos.py artifacts/mac artifacts/FrameDemo.app --id org.frame.demo --version 1.0.0 --exe Minimal
+          mv artifacts/FrameDemo.app "$RUNNER_TEMP/FRAME Demo.app"
+          bundle="$RUNNER_TEMP/FRAME Demo.app/Contents"
+          test -x "$bundle/MacOS/frame_tray"
+          test -L "$bundle/MacOS/Minimal.dll"
+          test -f "$bundle/Resources/Minimal.dll"
+          test -f "$bundle/Resources/index.html"
+          "$bundle/MacOS/Minimal" --smoke --check-bundle
+          "$bundle/MacOS/Minimal" --smoke --check-bundle
       - name: Measure startup, interop and resource release
         if: runner.os == 'Linux'
         run: |
           dotnet publish samples/Background -c Release -r linux-x64 --self-contained false -o artifacts/runtime
-          xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background | tee artifacts/runtime.ndjson
+          FRAME_TRACE_STARTUP=1 xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background | tee artifacts/runtime.ndjson
         shell: bash
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
@@ -72,14 +145,41 @@ jobs:
           if-no-files-found: error
       - run: python eng/pack.py
       - if: runner.os == 'Linux'
-        run: xvfb-run -a python eng/verify-package.py
-      - if: runner.os == 'Windows'
-        run: python eng/verify-package.py
+        run: xvfb-run -a python eng/verify-package.py --templates
+      - if: runner.os != 'Linux'
+        run: python eng/verify-package.py --templates
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux'
         with:
-          name: frame-development-feed
+          name: frame-development-feed-${{ runner.os }}
           path: artifacts/feed/*.nupkg
+          if-no-files-found: error
+
+  distribution:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frame-development-feed-*
+          path: artifacts/platforms
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config xvfb xauth
+      - run: python eng/pack.py artifacts/universal --platforms artifacts/platforms
+      - run: xvfb-run -a python eng/verify-package.py --feed artifacts/universal --cross --templates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frame-universal-feed
+          path: artifacts/universal/*.nupkg
           if-no-files-found: error
 
   compatibility:
@@ -88,16 +188,91 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 8fc8639f93c37062a7d8479ab46911e75375717f
+          ref: 0ac5e3358656e1234abf1ac9b57f95666b10da99
           path: artifacts/previous
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Validate existing package APIs against dev.4
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config
+      - name: Validate existing package APIs against dev.6
         run: |
           python artifacts/previous/eng/pack.py artifacts/baseline
-          for project in Frame Frame.Tray Frame.AspNetCore Frame.PhotinoX; do
-            dotnet pack "src/$project" -c Release -p:EnablePackageValidation=true \
-              -p:PackageValidationBaselineVersion=0.1.0-dev.4 \
+          for project in Frame Frame.Tray Frame.AspNetCore Frame.Desktop; do
+            dotnet pack "src/$project" -c Release -p:FrameValidateProject="$project" \
               -p:RestoreAdditionalProjectSources="$PWD/artifacts/baseline"
           done
+
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-26]
+        first: [baseline, candidate]
+    runs-on: ${{ matrix.os }}
+    # Queued Mac jobs can exhaust the normal 15-minute limit before acquiring a runner.
+    timeout-minutes: ${{ matrix.os == 'macos-26' && 30 || 15 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: bfa0555f2e63db132bab7077cc2396409b5ce344
+          path: artifacts/control
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config xvfb xauth
+      - name: Compare matched Background builds
+        shell: bash
+        run: |
+          python -m pip install psutil==7.2.2
+          run=()
+          exe=Background.exe
+          rid=win-x64
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            run=(xvfb-run -a)
+            exe=Background
+            rid=linux-x64
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            exe=Background
+            rid=osx-arm64
+          fi
+          dotnet publish artifacts/control/samples/Background -r "$rid" -c Release --self-contained false -o artifacts/before
+          dotnet publish samples/Background -r "$rid" -c Release --self-contained false -o artifacts/after
+          "${run[@]}" python benchmarks/compare.py "artifacts/before/$exe" "artifacts/after/$exe" --pairs 6 --cycles 2 --idle 0.5 --trace --first ${{ matrix.first }} > artifacts/compare.ndjson
+          tail -1 artifacts/compare.ndjson
+          if [[ "${{ matrix.first }}" == candidate ]]; then
+            "${run[@]}" python benchmarks/soak.py "artifacts/after/$exe" > artifacts/soak.ndjson
+            tail -1 artifacts/soak.ndjson
+          fi
+      - name: Compare immediate destruction, expiry and retained reopen
+        shell: bash
+        run: |
+          run=()
+          exe=Compact.exe
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            run=(xvfb-run -a)
+            exe=Compact
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            exe=Compact
+          fi
+          dotnet publish samples/Compact -c Release --self-contained false -o artifacts/compact
+          "${run[@]}" python benchmarks/retention.py "artifacts/compact/$exe" --retentions 0 1 5 --delays 1 -n 3 > artifacts/retention.ndjson
+          tail -3 artifacts/retention.ndjson
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-comparison-${{ runner.os }}-${{ matrix.first }}-first
+          path: |
+            artifacts/compare.ndjson
+            artifacts/retention.ndjson
+            artifacts/soak.ndjson
+          if-no-files-found: error
+      - name: Smoke test Native AOT for a standalone window
+        if: runner.os == 'Linux'
+        run: |
+          dotnet publish samples/Minimal -c Release -r linux-x64 -p:PublishAot=true -o artifacts/aot
+          xvfb-run -a artifacts/aot/Minimal --smoke

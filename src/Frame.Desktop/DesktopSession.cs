@@ -5,22 +5,33 @@ namespace Frame;
 /// <summary>One resident owner and at most one disposable renderer per window role.</summary>
 public sealed class DesktopSession : IDisposable
 {
+    /// <summary>Exit code a renderer can return to request shutdown of the entire session.</summary>
     public const int QuitRequested = 42;
+    /// <summary>Optional Windows or macOS primary-click content. Return a cached snapshot without blocking the tray thread.</summary>
+    public Func<TrayFlyout?>? Flyout { get; set; }
+    /// <summary>Ask the tray thread to refresh a visible flyout without opening a new one.</summary>
+    public void RefreshFlyout() => tray?.RefreshFlyout();
+
+    /// <summary>Optional private launch line factory for a compact view on primary tray activation.</summary>
     public Func<string>? CompactLaunch { get; set; }
+    /// <summary>Keep compact views separate when they outlive a dismissal.</summary>
+    public bool SeparateCompactWindow { get; set; }
+    private Process? prepared;
     private readonly string id;
     private readonly Dictionary<string, Process> windows = [];
     private readonly HashSet<Process> focusing = [];
     private SingleInstance? lease;
     private volatile FrameTray? tray;
     private Action? quit;
-    private Action? open;
-    private bool pending, disposed;
+    private Action? openMain;
+    private bool foregroundRequested, disposed, ready;
+    private readonly Dictionary<string, Func<string>> deferred = [];
 
-    private DesktopSession(string id, bool background)
+    internal DesktopSession(string id, bool background)
     {
         DesktopLog.Validate(id);
         this.id = id;
-        pending = !background;
+        foregroundRequested = !background;
     }
 
     /// <summary>Acquire before touching application state. A secondary launch returns null.</summary>
@@ -39,13 +50,55 @@ public sealed class DesktopSession : IDisposable
         lock (windows)
         {
             if (disposed) return;
-            if (open == null) pending = true;
-            else open();
+            if (openMain == null) foregroundRequested = true;
+            else openMain();
         }
+    }
+
+    /// <summary>
+    /// Start loading the foreground renderer process during owner startup.
+    /// The child must wait on private stdin before navigating. A background
+    /// session with no foreground request never starts a renderer here.
+    /// </summary>
+    public bool PrepareMain()
+    {
+        lock (windows)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (quit != null) throw new InvalidOperationException("Prepare before Start.");
+            if (!foregroundRequested || prepared != null) return false;
+            prepared = StartRenderer();
+            return true;
+        }
+    }
+
+    private static Process StartRenderer() =>
+        Process.Start(Renderer()) ?? throw new InvalidOperationException("Cannot start the renderer.");
+
+    private Process? TakePreparedRenderer(string role)
+    {
+        if (role != "main" || prepared == null) return null;
+        var child = prepared;
+        prepared = null;
+        if (!child.HasExited) return child;
+        child.Dispose();
+        return null;
     }
 
     /// <summary>Call once when the application is ready. Stop requests must be nonblocking.</summary>
     public void Start(string title, Func<string> launch, Action stop, TrayMenuItem[]? commands = null,
+        byte[]? windowsIcon = null, string linuxIcon = "application-x-executable", string? macLabel = null,
+        int notificationItem = 0, string? windowsLauncher = null)
+    {
+        StartTray(title, launch, stop, commands, windowsIcon, linuxIcon, macLabel, notificationItem, windowsLauncher);
+        Ready();
+    }
+
+    /// <summary>
+    /// Register the tray while the owner initializes. Commands can call Open immediately.
+    /// Renderer requests coalesce by role and no launch line is issued before Ready.
+    /// </summary>
+    public void StartTray(string title, Func<string> launch, Action stop, TrayMenuItem[]? commands = null,
         byte[]? windowsIcon = null, string linuxIcon = "application-x-executable", string? macLabel = null,
         int notificationItem = 0, string? windowsLauncher = null)
     {
@@ -55,9 +108,13 @@ public sealed class DesktopSession : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (quit != null) throw new InvalidOperationException("Session already started.");
-            quit = stop;
-            open = () => Open("main", launch);
-            List<TrayMenuItem> items = [new("Open " + title, open) { OnPrimaryClick = () => Open("main", CompactLaunch ?? launch) }, .. commands ?? []];
+            void OpenMain() => Open("main", launch);
+            void Primary()
+            {
+                var compact = CompactLaunch;
+                Open(SeparateCompactWindow && compact != null ? "compact" : "main", compact ?? launch);
+            }
+            List<TrayMenuItem> items = [new("Open " + title, OpenMain) { OnPrimaryClick = Primary, Flyout = Flyout }, .. commands ?? []];
             if (OperatingSystem.IsWindows() && windowsLauncher != null && File.Exists(windowsLauncher))
                 items.Add(WindowsStartup.Toggle(id, windowsLauncher));
             items.Add(new("Quit " + title, stop));
@@ -68,12 +125,31 @@ public sealed class DesktopSession : IDisposable
             catch (PlatformNotSupportedException)
             {
                 DesktopLog.Write(id, DesktopEvent.TrayUnavailable);
-                if (!pending) throw;
+                if (!foregroundRequested) throw;
             }
-            if (pending) open();
+            // Commit only after registration succeeds or a foreground launch can
+            // proceed without a tray. A failed start must remain retryable.
+            quit = stop;
+            openMain = OpenMain;
+            if (foregroundRequested) OpenMain();
         }
+    }
+
+    /// <summary>Allow window requests once the local owner is ready to serve them.</summary>
+    public void Ready()
+    {
+        lock (windows)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (quit == null) throw new InvalidOperationException("Start the tray first.");
+            if (ready) return;
+            ready = true;
+            foreach (var (role, launch) in deferred) Open(role, launch);
+            deferred.Clear();
+        }
+        RefreshFlyout();
         // GTK reports embedding asynchronously. Never leave a silent host without a way back.
-        if (OperatingSystem.IsLinux() && tray != null && !pending)
+        if (OperatingSystem.IsLinux() && tray != null && !foregroundRequested)
             _ = CheckPanelAsync();
     }
 
@@ -88,6 +164,7 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
+    /// <summary>Submit a public notification and return whether the tray accepted it.</summary>
     public bool TryNotify(string message) => tray?.TryNotify(message) == true;
 
     internal static ProcessStartInfo Renderer()
@@ -102,13 +179,20 @@ public sealed class DesktopSession : IDisposable
         return info;
     }
 
-    /// <summary>Issue a fresh private launch line only when creating a renderer.</summary>
+    /// <summary>
+    /// Open one renderer for <paramref name="role"/> or focus the existing one.
+    /// The first request for each role is queued until <see cref="Ready"/>. Supply a fast
+    /// factory returning a single private line of at most 2,048 characters without controls.
+    /// </summary>
     public void Open(string role, Func<string> launch)
     {
         lock (windows)
         {
             if (disposed) return;
             if (quit == null) throw new InvalidOperationException("Start the session first.");
+            ArgumentException.ThrowIfNullOrWhiteSpace(role);
+            ArgumentNullException.ThrowIfNull(launch);
+            if (!ready) { deferred.TryAdd(role, launch); return; }
             if (windows.TryGetValue(role, out var existing))
             {
                 if (!existing.HasExited)
@@ -119,12 +203,15 @@ public sealed class DesktopSession : IDisposable
                 if (Finish(role, existing)) return;
             }
 
-            Process? child = null;
+            // Claim a prepared child before invoking application code so that a
+            // failed launch factory cannot leave a renderer blocked on stdin.
+            var child = TakePreparedRenderer(role);
             try
             {
                 var line = launch();
+                ObjectDisposedException.ThrowIf(disposed, this);
                 if (line.Length > 2048 || line.Any(char.IsControl)) throw new InvalidDataException();
-                child = Process.Start(Renderer()) ?? throw new InvalidOperationException();
+                child ??= StartRenderer();
                 child.StandardInput.AutoFlush = true;
                 child.StandardInput.WriteLine(line);
                 windows.Add(role, child);
@@ -134,8 +221,12 @@ public sealed class DesktopSession : IDisposable
             }
             catch (Exception)
             {
-                windows.Remove(role);
-                if (child != null) Close(child);
+                if (child != null)
+                {
+                    if (windows.GetValueOrDefault(role) == child) windows.Remove(role);
+                    Close(child);
+                }
+                if (disposed) return;
                 DesktopLog.Write(id, DesktopEvent.RendererFailed);
                 if (windows.Count == 0 && tray?.IsVisible != true) quit();
             }
@@ -165,7 +256,17 @@ public sealed class DesktopSession : IDisposable
     }
 
     /// <summary>After the initial launch line, only focus is valid. EOF ends the renderer.</summary>
-    public static void WatchOwner(FrameApp app, FrameWindow main) => _ = Task.Run(() =>
+    public static void WatchOwner(FrameApp app, FrameWindow main)
+    {
+#if !FRAME_PROBE
+        // Command-Q is an explicit application quit, unlike closing a single
+        // renderer window. Standalone apps still exit normally with code zero.
+        if (app.Provider is NativeBackend native) native.QuitExitCode = QuitRequested;
+#endif
+        _ = Task.Run(() => ReadOwner(app, main));
+    }
+
+    private static void ReadOwner(FrameApp app, FrameWindow main)
     {
         try
         {
@@ -173,8 +274,8 @@ public sealed class DesktopSession : IDisposable
                 if (!app.Post(() => { if (!main.IsClosed) main.Focus(); })) return;
         }
         catch (IOException) { }
-        app.Post(app.Exit);
-    });
+        app.Post(app.Stop);
+    }
 
     private static void Close(Process child)
     {
@@ -188,6 +289,7 @@ public sealed class DesktopSession : IDisposable
         finally { child.Dispose(); }
     }
 
+    /// <summary>Discard queued opens, stop the tray and child processes, and release the owner lease.</summary>
     public void Dispose()
     {
         Process[] remaining;
@@ -195,12 +297,17 @@ public sealed class DesktopSession : IDisposable
         {
             if (disposed) return;
             disposed = true;
-            remaining = [.. windows.Values];
+            remaining = prepared == null ? [.. windows.Values] : [.. windows.Values, prepared];
+            prepared = null;
             windows.Clear();
+            deferred.Clear();
         }
         tray?.Dispose();
         foreach (var child in remaining) Close(child);
-        lease?.Dispose();
-        DesktopLog.Write(id, DesktopEvent.Stopped);
+        if (lease != null)
+        {
+            lease.Dispose();
+            DesktopLog.Write(id, DesktopEvent.Stopped);
+        }
     }
 }
