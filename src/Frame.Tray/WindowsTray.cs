@@ -91,7 +91,7 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
         catch { return false; } // Never unwind into the native message pump.
     }
 
-    private void ShowMenu(nint window, nint w, nint l)
+    private void ShowMenu(nint window)
     {
         var menu = CreatePopupMenu();
         if (menu == 0) return;
@@ -99,9 +99,13 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
         {
             for (int i = 0; i < Items.Length; i++)
                 if (!AppendMenuW(menu, Checked(Items[i]) ? 8u : 0u, (nuint)(i + 1), Items[i].Label.Replace("&", "&&"))) return;
-            var pos = CallbackPoint(w, l);
+            // WM_CONTEXTMENU doesn't guarantee packed coordinates for version 4.
+            // Prefer the icon rectangle so keyboard activations stay anchored too.
+            System.Drawing.Point pos;
+            if (TryIconBounds(out var rect)) pos = new(rect.Right, rect.Top);
+            else if (!GetCursorPos(out pos)) return;
             SetForegroundWindow(window);
-            var selected = TrackPopupMenu(menu, 0x10102, pos.X, pos.Y, 0, window, 0);
+            var selected = TrackPopupMenu(menu, 0x102, pos.X, pos.Y, 0, window, 0);
             PostMessageW(window, 0, 0, 0);
             if (selected > 0) Invoke(selected - 1);
             else ReturnFocus();
@@ -160,7 +164,7 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
                 }
                 if (msg == RefreshMessage)
                 {
-                    if (!Disposed && popup != 0 && popup == w) Refresh();
+                    if (!Disposed && popup != 0 && (w == 0 || popup == w)) Refresh();
                     return 0;
                 }
                 if (msg != TrayMessage) return CallWindowProcW(original, h, msg, w, l);
@@ -171,7 +175,7 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
                     case TrayGesture.Notification: Dismiss(); Invoke(notificationItem); break;
                     case TrayGesture.Select:
                     case TrayGesture.KeyboardSelect: Activate(gesture, w, l, popupProc); break;
-                    case TrayGesture.Menu: Dismiss(); ShowMenu(h, w, l); break;
+                    case TrayGesture.Menu: Dismiss(); ShowMenu(h); break;
                 }
             }
             catch (Exception ex) { FlyoutError(ex); }
@@ -216,8 +220,8 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
     private protected override void RequestRefresh()
     {
         var window = handle;
-        var current = popup;
-        if (window != 0 && current != 0) PostMessageW(window, RefreshMessage, current, 0);
+        // A provider can still be reading its first snapshot before its HWND exists.
+        if (window != 0 && Items[0].Flyout != null) PostMessageW(window, RefreshMessage, popup, 0);
     }
 
     private protected override bool Notify(string message)

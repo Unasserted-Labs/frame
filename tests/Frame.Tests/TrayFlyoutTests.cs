@@ -77,6 +77,53 @@ public class WindowsPopupTests
         return text.ToString();
     }
 
+    [DllImport("user32")]
+    static extern nint SendMessageTimeoutW(nint hwnd, uint message, nint w, nint l, uint flags, uint timeout, out nuint result);
+
+    [DllImport("user32")]
+    static extern uint GetGuiResources(nint process, uint flags);
+
+    [WindowsFact]
+    public void MeasureNativeActivationAndCleanup()
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;
+        using var process = Process.GetCurrentProcess();
+        var title = "FRAME " + Guid.NewGuid();
+        var open = new TrayMenuItem("Open", () => { });
+        var primary = open with
+        {
+            Flyout = () => new TrayFlyout("3 items", "Ready", open, new("Review", () => { }))
+        };
+        using var tray = FrameTray.StartTray(new WindowsTray(title, [primary], null, 0, attachIcon: false));
+        var owner = FindWindowW("Static", title);
+        Assert.NotEqual(0, owner);
+        var output = Environment.GetEnvironmentVariable("FRAME_FLYOUT_RESULTS");
+        var count = string.IsNullOrEmpty(output) ? 2 : 101;
+        var samples = new List<object>(count);
+
+        // Measure synchronous dispatch through RedrawWindow. Excludes Explorer
+        // input routing and DWM presentation. No browser or real accounts.
+        void Select() => Assert.NotEqual(0, SendMessageTimeoutW(owner, 0x8001, 0x100020, 0x10401, 2, 5000, out _));
+        for (var index = 0; index < count; index++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            Select();
+            var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var popup = FindWindowW("FrameTrayFlyout", title);
+            Assert.True(IsWindowVisible(popup));
+            Select();
+            Assert.Equal(0, FindWindowW("FrameTrayFlyout", title));
+            process.Refresh();
+            samples.Add(new
+            {
+                index, activation_ms = elapsed, private_bytes_after_close = process.PrivateMemorySize64,
+                gdi = GetGuiResources(process.Handle, 0), user = GetGuiResources(process.Handle, 1)
+            });
+        }
+        if (!string.IsNullOrEmpty(output))
+            File.WriteAllLines(output, samples.Select(sample => System.Text.Json.JsonSerializer.Serialize(sample)));
+    }
+
     [WindowsFact]
     public async Task RealPopupRefreshesDismissesAndInvokesTheLatestAction()
     {

@@ -29,6 +29,14 @@ jobs:
       - run: dotnet restore
       - run: dotnet build -c Release --no-restore
       - run: dotnet test -c Release --no-build
+        env:
+          FRAME_FLYOUT_RESULTS: ${{ runner.temp }}/flyout.ndjson
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: frame-native-flyout
+          path: ${{ runner.temp }}/flyout.ndjson
+          if-no-files-found: error
       - name: Native window lifetime on Linux
         if: runner.os == 'Linux'
         run: |

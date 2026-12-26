@@ -71,11 +71,10 @@ internal sealed partial class WindowsTray
         return wc.Instance;
     });
 
-    private Point CallbackPoint(nint w, nint l)
+    private static Point CallbackPoint(nint w, nint l)
     {
         if (((int)l >> 16) != 0 && (int)w != -1)
             return new((short)w, (short)(w >> 16));
-        if ((int)w == -1 && TryIconBounds(out var rect)) return new(rect.Right, rect.Top);
         GetCursorPos(out var cursor);
         return cursor;
     }
@@ -229,7 +228,7 @@ internal sealed partial class WindowsTray
 
     private bool ProcessKey(ref Msg msg)
     {
-        if (msg.Window != popup && !buttons.Contains(msg.Window)) return false;
+        if (msg.Window == 0 || (msg.Window != popup && !buttons.Contains(msg.Window))) return false;
         if (msg.Id == 0x100) // WM_KEYDOWN
         {
             if (msg.W == 27) { Dismiss(true); return true; }
