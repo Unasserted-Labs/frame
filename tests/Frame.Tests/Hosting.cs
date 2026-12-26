@@ -72,6 +72,48 @@ public class Hosting
         Assert.Equal("Service failed", error.Message);
     }
 
+    private sealed class FaultingService(Exception? stop, Exception? dispose) : IHostedService, IDisposable
+    {
+        public Task StartAsync(CancellationToken token) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken token) => stop == null ? Task.CompletedTask : Task.FromException(stop);
+        public void Dispose() { if (dispose != null) throw dispose; }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HostTeardownPreservesSingleAndCombinedFailures(bool parallel)
+    {
+        void Run(Exception? shutdown, Exception? stop, Exception? dispose)
+        {
+            var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+            builder.Services.AddHostedService(_ => new FaultingService(stop, dispose));
+            var host = builder.Build();
+            var app = new FrameApp(new Dispatcher());
+            void Open(FrameApp ui)
+            {
+                if (shutdown != null) ui.OnShutdown(_ => throw shutdown);
+                ui.Exit();
+            }
+            if (parallel) host.RunDesktopParallel(app, Open);
+            else host.RunDesktop(app, Open);
+        }
+
+        var export = new IOException("Export");
+        var stop = new ApplicationException("Stop");
+        var dispose = new InvalidOperationException("Dispose");
+        var single = Assert.Throws<AggregateException>(() => Run(export, null, null));
+        Assert.Same(export, Assert.Single(single.InnerExceptions));
+        Assert.Same(stop, Assert.Throws<ApplicationException>(() => Run(null, stop, null)));
+        Assert.Same(dispose, Assert.Throws<InvalidOperationException>(() => Run(null, null, dispose)));
+        var error = Assert.Throws<AggregateException>(() => Run(export, stop, dispose));
+        var failures = error.Flatten().InnerExceptions;
+        Assert.Equal(3, failures.Count);
+        Assert.Contains(export, failures);
+        Assert.Contains(stop, failures);
+        Assert.Contains(dispose, failures);
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]

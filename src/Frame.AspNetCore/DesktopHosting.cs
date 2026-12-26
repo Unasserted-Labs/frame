@@ -26,6 +26,8 @@ public static class DesktopHosting
         CancellationToken cancellation, bool parallel)
     {
         ArgumentNullException.ThrowIfNull(host);
+        var errors = new LifetimeErrors();
+        int result = 0;
         try
         {
             ArgumentNullException.ThrowIfNull(app);
@@ -40,23 +42,28 @@ public static class DesktopHosting
             try
             {
                 if (parallel)
-                    return app.Run(ui => PostWhenStarted(startup, ui, open, stop.Token), stop.Token);
+                    result = app.Run(ui => PostWhenStarted(startup, ui, open, stop.Token), stop.Token);
+                else
+                {
+                    startup.GetAwaiter().GetResult();
+                    result = app.Run(open, stop.Token);
+                }
+            }
+            catch (Exception error) { errors.Record(error); }
 
-                startup.GetAwaiter().GetResult();
-                return app.Run(open, stop.Token);
-            }
-            finally
-            {
-                if (parallel) FinishStartup(startup, stop);
-                if (startup.IsCompletedSuccessfully)
-                    host.StopAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
-            }
+            if (parallel) FinishStartup(startup, stop, errors);
+            if (startup.IsCompletedSuccessfully)
+                host.StopAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
         }
+        catch (Exception error) { errors.Record(error); }
         finally
         {
-            if (host is IAsyncDisposable asyncHost) asyncHost.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            else host.Dispose();
+            if (host is IAsyncDisposable asyncHost)
+                errors.Attempt(() => asyncHost.DisposeAsync().AsTask().GetAwaiter().GetResult());
+            else errors.Attempt(host.Dispose);
         }
+        errors.ThrowIfAny();
+        return result;
     }
 
     private static void PostWhenStarted(Task startup, FrameApp ui, Action<FrameApp> open, CancellationToken stop)
@@ -68,11 +75,11 @@ public static class DesktopHosting
         }), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private static void FinishStartup(Task startup, CancellationTokenSource stop)
+    private static void FinishStartup(Task startup, CancellationTokenSource stop, LifetimeErrors errors)
     {
         // If the dispatcher failed or exited early, let services unwind before disposal.
         // Observe the startup exception here on the caller, outside the native callback.
-        if (!startup.IsCompleted) stop.Cancel();
+        if (!startup.IsCompleted) errors.Attempt(stop.Cancel);
         try { startup.GetAwaiter().GetResult(); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }

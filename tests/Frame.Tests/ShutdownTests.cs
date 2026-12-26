@@ -67,6 +67,26 @@ public sealed class ShutdownTests
     }
 
     [Fact]
+    public void StartupAndWindowFailuresSurviveFailedShutdown()
+    {
+        var startup = new ApplicationException("Startup");
+        var closed = new InvalidOperationException("Closed");
+        var export = new IOException("Export");
+        var app = new FrameApp(new Backend());
+        var error = Assert.Throws<AggregateException>(() => app.Run(ui =>
+        {
+            ui.Open("main", new("Monitor", new("http://127.0.0.1:5001/"))).Closed += () => throw closed;
+            ui.OnShutdown(_ => throw export);
+            throw startup;
+        }));
+        var failures = error.Flatten().InnerExceptions;
+        Assert.Equal(3, failures.Count);
+        Assert.Contains(startup, failures);
+        Assert.Contains(closed, failures);
+        Assert.Contains(export, failures);
+    }
+
+    [Fact]
     public void LaterDeadlinePreservesEarlierCallbackFailure()
     {
         var app = new FrameApp(new Backend()) { ShutdownTimeout = TimeSpan.FromSeconds(1) };

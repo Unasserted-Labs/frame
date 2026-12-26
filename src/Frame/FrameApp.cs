@@ -27,7 +27,8 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
             throw new InvalidOperationException("An application loop can only run once.");
         cancellation.ThrowIfCancellationRequested();
         CancellationTokenRegistration registration = default;
-        int result;
+        var errors = new LifetimeErrors();
+        int result = 0;
         try
         {
             backend.QuitRequested += ApproveQuit;
@@ -38,18 +39,17 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
                 if (!cancellation.IsCancellationRequested) start(this);
             }, background);
         }
+        catch (Exception error) { errors.Record(error); }
         finally
         {
             stopping = true;
-            backend.QuitRequested -= ApproveQuit;
-            registration.Dispose();
-            try { DetachWindows(); }
-            finally
-            {
-                thread = 0;
-                FinishShutdown();
-            }
+            errors.Attempt(() => backend.QuitRequested -= ApproveQuit);
+            errors.Attempt(registration.Dispose);
+            errors.Attempt(DetachWindows);
+            thread = 0;
+            errors.Attempt(FinishShutdown);
         }
+        errors.ThrowIfAny();
         return result == 0 && (unhandledFailure || ShutdownTimedOut) ? 1 : result;
     }
 

@@ -6,5 +6,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Frame.Native" />
     <InternalsVisibleTo Include="Frame.Desktop" />
+    <InternalsVisibleTo Include="Frame.AspNetCore" />
   </ItemGroup>
 </Project>

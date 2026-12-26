@@ -66,6 +66,8 @@ return code;
 - FRAME can only wait for work it knows about. Await work in the registered handler or use `OnShutdown` to stop and await application-owned tasks. The bridge request token is cancelled when the window closes. Use a separate bounded token for any final write that must continue after cancellation. No forced exit or timeout guarantees persistence. Uncooperative work may outlive the host.
 - Closing a window while the app keeps running still cancels its requests immediately. A veto leaves the workers running. Lifetime cancellation and loss of the owner bypass vetoes and still allow bounded cleanup when the managed loop can unwind.
 
+When more than one stage fails, `Run`, `RunDesktop` and `RunDesktopParallel` preserve the failures together. For example, a failure in the UI startup callback can coincide with a failed export and a service disposal error. Inspect `AggregateException.Flatten().InnerExceptions` to report every failure. A single stage keeps its existing exception type and stack.
+
 ### Detect incomplete work
 
 Waiting for a bridge handler to finish says nothing about whether its business operation succeeded. A cancelled request has no page waiting for an error reply. Record any failed rollback in application state and validate it during shutdown if it should fail the process. For example, an application with a durable reservation journal could register the following callback.
