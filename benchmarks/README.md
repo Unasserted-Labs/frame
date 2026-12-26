@@ -41,3 +41,15 @@ Each sample walks /proc parents and the root process group, including renderer a
 | Windowless idle before first open | 0 ticks in 5 s | inconclusive at 100 Hz |
 
 The first process opened three windows in succession. PSS after closing each was 71.9, 96.0 and 95.0 MiB. There were two processes left after each close, compared with one before the first window. Closing a window did not recover all resources. This short series cannot distinguish caching from a leak. It supports retaining a process boundary for applications needing predictable reclamation. Median native close was 9.6 ms and median process shutdown 65.6 ms. The first window took 679 ms after the initial idle interval. No cold process-to-interaction claim is made from that delayed launch.
+
+## Direct provider comparison
+
+Build the same samples/Background project twice on one machine. The comparison job pins [the former default](https://github.com/Unasserted-Labs/frame/tree/0ac5e3358656e1234abf1ac9b57f95666b10da99). Keep the same release, RID and framework-dependent settings. In an isolated Python environment, install psutil 7.2.2.
+
+```sh
+python benchmarks/compare.py /path/to/before/Background /path/to/after/Background --pairs 5 --cycles 2 --idle 0.5 > compare.ndjson
+```
+
+Use Background.exe on Windows or wrap the command in xvfb-run -a on headless Linux. The harness randomizes build order within each pair and separates the first profile launch from a second process using that directory. It waits for the JS interactive callback, checks 100 ping intervals, samples active and closed process trees and verifies exit. Cycle 1 reopens in an existing process. Windows reports private bytes and Linux reports PSS. The summary excludes unmatched observations. Review failures and unreadable counters before drawing conclusions.
+
+Five pairs is a smoke test. For performance decisions run at least 30 pairs on an idle machine and collect at least 100 opens for tail latency. Match GPU policy, engine version and power settings. Compact --smoke times creation of a native panel, a document response and a response after reusing the same view. These are separate workloads. The legacy tray benchmark includes two 60 ms pointer waits and polling for window visibility. For real application readiness timestamp the native command and the first successful interaction with populated data.

@@ -64,6 +64,8 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         if (options.Panel != null || !Uri.TryCreate(source, UriKind.Absolute, out var uri)) return 0;
         switch (kind)
         {
+            case HostEvent.CheckDocument:
+                return options.AllowsDocument(uri) ? 1 : 0;
             case HostEvent.Navigating:
                 generation++;
                 try { return Navigating?.Invoke(uri) == true ? 1 : 0; }

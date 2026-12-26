@@ -17,7 +17,8 @@ extern "C" {
 enum frame_event {
     FRAME_STARTED = 1, FRAME_DISPATCH, FRAME_NAVIGATING, FRAME_LOADING,
     FRAME_LOADED, FRAME_POPUP, FRAME_MESSAGE, FRAME_CLOSED, FRAME_FAILED,
-    FRAME_CLOSE_REQUEST, FRAME_HIDDEN, FRAME_SHOWN, FRAME_PANEL_ACTION
+    FRAME_CLOSE_REQUEST, FRAME_HIDDEN, FRAME_SHOWN, FRAME_PANEL_ACTION,
+    FRAME_CHECK_DOCUMENT // Stateless request filter. Return 1 to allow.
 };
 typedef int (*frame_callback)(void *context, uint64_t id, int event,
     const char *uri, const char *data);

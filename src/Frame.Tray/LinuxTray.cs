@@ -41,10 +41,10 @@ internal sealed class LinuxTray(string title, TrayMenuItem[] items, string iconN
             throw new InvalidOperationException("A GTK tray is already running.");
         nint icon = 0, menu = 0;
         List<Delegate> callbacks = [];
-        void Connect(nint obj, string signal, Delegate handler)
+        void Connect<T>(nint obj, string signal, T handler) where T : Delegate
         {
             callbacks.Add(handler);
-            if (g_signal_connect_data(obj, signal, Marshal.GetFunctionPointerForDelegate(handler), 0, 0, 0) == 0)
+            if (g_signal_connect_data(obj, signal, Marshal.GetFunctionPointerForDelegate<T>(handler), 0, 0, 0) == 0)
                 throw new InvalidOperationException("Cannot connect GTK signal.");
         }
 

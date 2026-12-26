@@ -30,6 +30,15 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public IReadOnlyList<string> AdditionalPaths { get; init; } = [];
     public Action<Uri>? ExternalLink { get; init; }
 
+    internal bool AllowsDocument(Uri target)
+    {
+        var page = Source;
+        if (Panel != null || target is not { IsAbsoluteUri: true } || target.UserInfo.Length != 0) return false;
+        if (page.IsFile) return target.IsFile && target == page;
+        return target.Scheme == page.Scheme && target.Host == page.Host && target.Port == page.Port &&
+            (target.AbsolutePath == page.AbsolutePath || AdditionalPaths.Contains(target.AbsolutePath));
+    }
+
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Title);

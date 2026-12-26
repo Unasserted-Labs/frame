@@ -18,7 +18,7 @@ web.Use(async (context, next) =>
 foreach (var path in new[] { "/", "/next" })
     web.MapGet(path, () => Results.Text("<!doctype html><script src='/probe.js'></script>", "text/html"));
 foreach (var path in new[] { "/denied", "/popup" })
-    web.MapGet(path, () => { Interlocked.Increment(ref forbidden); return Results.Text("Forbidden"); });
+    web.MapGet(path, () => { Console.WriteLine($"Blocked resource requested: {path}"); Interlocked.Increment(ref forbidden); return Results.Text("Forbidden"); });
 
 web.MapGet("/probe.js", () => Results.Text("""
     const edge = window.chrome?.webview;
@@ -68,7 +68,7 @@ var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
     ui.Open("probe", new("FRAME policy", web.DesktopOrigin())
     {
         AdditionalPaths = ["/next"],
-        ExternalLink = _ => Interlocked.Increment(ref forbidden)
+        ExternalLink = _ => { Console.WriteLine("Unexpected handoff"); Interlocked.Increment(ref forbidden); }
     }, window =>
     {
         window.Ready += () => ready++;

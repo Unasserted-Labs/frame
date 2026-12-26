@@ -1,19 +1,6 @@
 # FRAME
 
-A .NET 10 application loop, native windows and optional background tray for local web interfaces. The first provider uses the system WebView through PhotinoX 5.7.0. You can run a local file with no server, bring an existing Generic Host or use Kestrel on loopback.
-
-## Run a sample
-
-Install .NET 10 SDK. Windows x64 needs the [Evergreen WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution). On Ubuntu install `libwebkit2gtk-4.1-0 libgtk-3-0t64 libnotify4` and use a graphical session. For tray notifications add `libnotify-bin`. macOS needs WKWebView, an interactive desktop and osascript for the optional status menu. macOS GUI support is provisional.
-
-```sh
-dotnet test -c Release
-dotnet run -c Release --project samples/Minimal
-dotnet run -c Release --project samples/Multiple
-dotnet run -c Release --project samples/Tray
-```
-
-[React](samples/React) adds a folder picker with TypeScript, Tailwind and a loopback server. [Background](samples/Background) accepts open, close and exit on stdin so the [benchmark harness](benchmarks) can drive repeated window lifetimes.
+FRAME hosts local web applications and native status panels from .NET 10. The desktop package uses Win32 with WebView2, GTK 3 with WebKitGTK, or AppKit with WKWebView. A background service can own the tray and start its first WebView on demand.
 
 ```csharp
 using Frame;
@@ -23,21 +10,40 @@ var app = FrameDesktop.Create("Reader");
 return app.Run(ui => ui.Open("main", new("Reader", page, 1200, 800)));
 ```
 
-Copy index.html to the output. Call Run on the process main thread. The last window closes the foreground application. Pass background: true to keep the dispatcher running and use Post to request work or exit. The default provider checks the native dependency and WebView2 availability. FRAME does not silently install a browser. A Linux loader error can also mean a missing system dependency, check the native .so with ldd.
+Copy index.html to the output and enter Run from the process main thread. A foreground loop exits on last close. Use background mode for a persistent loop and Post to marshal work from other threads. Read the [document security model](docs/architecture.md) before exposing native commands.
+
+## Build
+
+Install the .NET 10 SDK and Python 3.10 or later. Build on the target OS and architecture. MSBuild invokes [eng/native.py](eng/native.py) for source builds. Applications using the packaged native host only need the runtime dependencies.
+
+| Desktop | Source build | Runtime |
+|---|---|---|
+| Windows x64 | Visual Studio Desktop development with C++ and a recent Windows SDK. Restore downloads the pinned WebView2 SDK. | [Evergreen WebView2 Runtime](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) |
+| Linux x64 | C11 compiler, pkg-config, libgtk-3-dev, libwebkit2gtk-4.1-dev (WebKit 2.40+), libnotify-dev | GTK 3, WebKitGTK 4.1 and libnotify. Optional tray notifications use libnotify-bin. |
+| macOS | Xcode command line tools with a recent SDK. Target macOS 12+. | AppKit and WKWebView. The optional tray uses osascript. |
+
+```sh
+dotnet test -c Release
+dotnet run -c Release --project samples/Minimal
+dotnet run -c Release --project samples/Compact
+dotnet run -c Release --project samples/Multiple
+dotnet run -c Release --project samples/Tray
+```
+
+An interactive desktop is required for window samples. On Linux, xvfb-run works for window tests. Tray tests need an XEmbed panel. The [React sample](samples/React) uses TypeScript, Tailwind and a loopback server. Run `npm --prefix samples/React ci`, `npm --prefix samples/React run build` and `dotnet run -c Release --project samples/React`.
+
+## Keep the desktop responsive
+
+- [Compact](samples/Compact) starts with a native label and button. Opening the workspace creates its first browser view. Dismiss the workspace and reopen it within five seconds to reuse the same document.
+- Set WindowOptions.OnClose to Destroy (default), Hide, Suspend or Adaptive. Dismiss follows that policy. Close always destroys. Adaptive uses WindowOptions.Retention and cancels pending expiry on focus. Treat suspension as best effort. Keep sensitive views disposable.
+- RunDesktopParallel overlaps service startup with the native loop. It calls the UI opener after the listener has started. The original RunDesktop retains its sequential behavior.
+- A DesktopSession owner may call PrepareMain after acquisition and before service initialization. The child must wait for its private launch line. Set CompactLaunch for a distinct primary-click URL. SeparateCompactWindow opts into a separate role when compact and full views have different retained state.
+- TrayPlacement.NearPointer clamps to a Windows work area and returns null for centered fallback elsewhere. WindowOptions.Borderless is optional.
 
 ## Development feed
 
-Run `python eng/pack.py` at the pinned source revision. This creates five local NuGet packages in artifacts/feed at version `0.1.0-dev.6`. Add that directory as a package source for the project. Use the [standalone test project](tests/PackageConsumer) for exact package references. Reference only `UnassertedLabs.Frame.Desktop` for the desktop runtime. Add `UnassertedLabs.Frame.AspNetCore` for Kestrel helpers. [Runtime design and compatibility](DESIGN.md) explains how to change the default backend.
+Run `python eng/pack.py` to build the five local packages at version `0.1.0-dev.7` in artifacts/feed. Each build includes its own platform binary. Keep development feeds and NuGet caches separate across RIDs. Add the matching local directory as a package source, reference UnassertedLabs.Frame.Desktop, and optionally add UnassertedLabs.Frame.AspNetCore. Use [PackageConsumer](tests/PackageConsumer) for exact references. Consumers on dev.6 must update their feed revision and package pins and rebuild. Direct Frame.PhotinoX users must switch to FrameDesktop.Create.
 
-Run `python eng/verify-package.py` from a desktop session to check the local feed using a temporary clean project and empty NuGet cache. On a headless Linux runner use xvfb-run -a. No publishing or global source registration is required. This review build has no adopted project license. PhotinoX and PhotinoX.Native are Apache-2.0 dependencies by ivanvoyager and TryPhotino, distributed via NuGet. Respect their license and that of the bundled WebView2 loader when redistributing applications.
+Run `python eng/verify-package.py` in a desktop session to publish a clean consumer with an empty package cache and validate a real document round trip. CI also checks the [bridge](tests/bridge.mjs), [navigation policy](tests/native/Policy), Linux Native AOT sample, [provider comparisons](benchmarks) and [public package APIs](DESIGN.md). No public packages are published by this workflow.
 
-Read the [architecture and security model](docs/architecture.md), [upstream audit](docs/baseline.md) and [measurements](benchmarks/README.md) before exposing any native command.
-
-## Evaluate a change
-
-Read the [lifetime and document model](docs/architecture.md), [provider audit](docs/baseline.md) and [reproduction guide](benchmarks/README.md). The [ATLAS migration](https://github.com/Unasserted-Labs/atlas/pull/35) exercises one in-process server with a foreground window. The [DISPATCH migration](https://github.com/Unasserted-Labs/dispatch/pull/9) exercises tray ownership with short-lived window processes. Neither app is a build dependency of FRAME.
-
-For the TypeScript example run `npm --prefix samples/React ci`, `npm --prefix samples/React run build` and `dotnet run -c Release --project samples/React`. The CI workflow also builds a separate program against the four packages on Windows and Linux. Its Linux job uploads the development feed and raw benchmark data. No stable packages have been published.
-
-### Compact tray launch
-Set DesktopSession.CompactLaunch before Start to supply a private launch URL for a primary tray click on Windows or Linux. The menu and normal startup retain the main URL. Both share the main renderer slot. TrayPlacement.NearPointer offers work-area clamping on Windows and returns null for centered fallback elsewhere. WindowOptions.Borderless is optional. A positioned PhotinoX window centers when resized.
+This review build has no adopted project license. The Windows build links Microsoft's static WebView2 loader. Review the applicable SDK and platform licenses before redistribution.

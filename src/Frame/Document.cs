@@ -39,14 +39,7 @@ public sealed partial class FrameWindow
         commands.Add(command, handler);
     }
 
-    private bool Allowed(Uri target)
-    {
-        var page = options.Source;
-        if (IsClosed || target is not { IsAbsoluteUri: true } || target.UserInfo.Length != 0) return false;
-        if (page.IsFile) return target.IsFile && target == page;
-        return target.Scheme == page.Scheme && target.Host == page.Host && target.Port == page.Port &&
-            (target.AbsolutePath == page.AbsolutePath || options.AdditionalPaths.Contains(target.AbsolutePath));
-    }
+    private bool Allowed(Uri target) => !IsClosed && options.AllowsDocument(target);
 
     private void Popup(Uri target)
     {

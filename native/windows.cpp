@@ -224,6 +224,31 @@ void Window::bind() {
     // Controller.Close disconnects all the handlers together.
     EventRegistrationToken token{};
     const auto weak = weak_from_this();
+    // A navigation veto prevents a commit, but Chromium can initiate the
+    // request concurrently. Filter documents before network I/O as well.
+    // Reuse FRAME's stateless allowlist without mutating pending navigation.
+    ComPtr<ICoreWebView2_22> requests;
+    check(web.As(&requests));
+    check(requests->AddWebResourceRequestedFilterWithRequestSourceKinds(
+        L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL));
+    check(web->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+        [weak](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+            return withWindow(weak, [&](Window& w) {
+                ComPtr<ICoreWebView2WebResourceRequest> request;
+                ComText uri;
+                bool allowed = false;
+                if (SUCCEEDED(args->get_Request(&request)) && request &&
+                    SUCCEEDED(request->get_Uri(&uri.value)) && uri.value) {
+                    allowed = loop->send(w.id, FRAME_CHECK_DOCUMENT, utf8(uri.value).c_str()) == 1;
+                }
+                if (allowed) return;
+                ComPtr<ICoreWebView2WebResourceResponse> denied;
+                check(loop->environment->CreateWebResourceResponse(nullptr, 403,
+                    L"Forbidden", L"Cache-Control: no-store", &denied));
+                check(args->put_Response(denied.Get()));
+            });
+        }).Get(), &token));
     check(web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
         [weak](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
             HRESULT hr = args->put_Cancel(TRUE);

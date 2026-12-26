@@ -32,7 +32,11 @@ internal sealed class Native : INativeWindow
     public event Action<Uri, string>? Message;
     public event Action? Closed;
     public List<string> Sent { get; } = [];
-    public bool Visible, Focused;
+    public event Func<bool>? CloseRequested;
+    public bool Visible, Focused, Suspended;
+    public void Suspend() => Suspended = true;
+    public void Resume() => Suspended = false;
+    public void UserClose() { if (CloseRequested?.Invoke() != false) Close(); }
     public string? Choose(Picker type) => null;
     public bool Navigate(Uri uri) => Navigating?.Invoke(uri) == true;
     public void Commit(Uri uri) => Loading?.Invoke(uri);

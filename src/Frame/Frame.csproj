@@ -4,4 +4,5 @@
     <Description>Desktop lifetime, window contracts and local document policy for .NET.</Description>
   </PropertyGroup>
   <ItemGroup><EmbeddedResource Include="Frame.js" LogicalName="Frame.js" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="Frame.Native" /></ItemGroup>
 </Project>

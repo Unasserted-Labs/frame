@@ -43,6 +43,10 @@ async function checkPage() {
   check(value === 'pending', 'unmatched reply');
   deliver({ v:1, id:1, value:'ok' });
   check((await reply) === 'ok', 'matching reply');
+  let resumed = 0;
+  window.addEventListener('frame-resumed', () => ++resumed);
+  deliver({ v:1, resumed:true });
+  check(resumed === 1 && readyCount === 1, 'resume preserves the original challenge');
   const task = api.call('compact');
   check(sent[1].id === 2, 'next id');
   dispatchEvent(new Event('pagehide'));
