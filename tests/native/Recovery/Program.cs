@@ -2,8 +2,8 @@ using System.Net;
 using System.Text.Json.Serialization;
 using Frame;
 
-if (args.Contains("--no-runtime"))
-    return MissingRuntime.Check();
+if (args.Contains("--blocked-profile"))
+    return UnavailableProfile.Check();
 
 // A real failed navigation followed by a successful one at exactly the same URL.
 // The replacement must deliver both concurrent calls to freshly authorized JS.

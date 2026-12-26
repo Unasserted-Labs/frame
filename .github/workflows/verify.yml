@@ -12,7 +12,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Queued Mac jobs can exhaust the normal 15-minute limit before acquiring a runner.
+    timeout-minutes: ${{ matrix.os == 'macos-26' && 30 || 15 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -69,13 +70,13 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
-      - name: Recover after loss of a dedicated WebView2 renderer
+      - name: Isolate WebView2 renderer exits and profile creation failures
         if: runner.os == 'Windows'
         run: |
           python -m pip install psutil==7.2.2
           python tests/native/renderer.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet run -c Release --no-build --project tests/native/Recovery -- --no-runtime
+          dotnet run -c Release --no-build --project tests/native/Recovery -- --blocked-profile
       - name: Check AppKit status item, actions and helper lifetime
         if: runner.os == 'macOS'
         run: |
@@ -201,7 +202,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-26]
         first: [baseline, candidate]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Queued Mac jobs can exhaust the normal 15-minute limit before acquiring a runner.
+    timeout-minutes: ${{ matrix.os == 'macos-26' && 30 || 15 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
