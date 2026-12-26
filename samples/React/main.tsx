@@ -6,7 +6,7 @@ declare global {
   interface Window {
     frameDesktop?: {
       readonly ready: boolean;
-      call(command: "ping" | "chooseFolder" | "mounted"): Promise<string | null>;
+      call(command: "ping" | "chooseFolder" | "mounted" | "openWorkspace" | "dismiss"): Promise<string | null>;
     };
   }
 }

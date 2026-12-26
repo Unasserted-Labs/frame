@@ -11,6 +11,7 @@ import math
 import os
 import platform
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,38 @@ import psutil
 
 
 MEMORY = {'win32': 'private', 'darwin': 'uss', 'linux': 'pss'}[sys.platform]
+# Only copy known numeric host markers into the results. Stderr can contain
+# unrelated application messages, URLs or credentials.
+TRACE = re.compile(
+    rb'FRAME (GTK|WebView2) ([1-9][0-9]{0,19}) '
+    rb'(webkit-ready|created|mapped|environment-start|environment-ready|controller-ready|'
+    rb'navigate|navigation|document-check|document-checked|commit|finished|first-message) '
+    rb'([0-9]{1,15}[.,][0-9]+) ms')
+
+
+def read_trace(stream, markers):
+    with stream:
+        for line in stream:
+            match = TRACE.fullmatch(line.strip())
+            if match:
+                engine, window, stage, elapsed = match.groups()
+                # Background creates one WebView per cycle, numbered from one.
+                markers.append(dict(engine=engine.decode(), window=int(window), cycle=int(window) - 1,
+                                    stage=stage.decode(), elapsed_ms=float(elapsed.replace(b',', b'.'))))
+
+
+def launch_orders(pairs, seed, first):
+    rng = random.Random(seed)
+    orderings = [('baseline', 'candidate'), ('candidate', 'baseline')]
+    orders = orderings * (pairs // 2)
+    if pairs % 2:
+        orders.append(rng.choice(orderings))
+    rng.shuffle(orders)
+    # Flip the entire schedule so a different fresh machine can run the
+    # opposite build first without skewing the balance within either job.
+    if first and orders[0][0] != first:
+        orders = [order[::-1] for order in orders]
+    return orders
 
 
 def emit(phase, **fields):
@@ -127,12 +160,29 @@ def run(exe, directory, args, tags):
 
     rows = []
     env = environment(directory)
+    markers = []
+    trace_reader = probe = None
+    if args.trace:
+        env['FRAME_TRACE_STARTUP'] = '1'
     start = monotonic()
-    proc = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    proc = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE if args.trace else None, env=env)
     try:
         threading.Thread(target=reader, daemon=True).start()
+        if args.trace:
+            trace_reader = threading.Thread(target=read_trace, args=(proc.stderr, markers), daemon=True)
+            trace_reader.start()
         startup, _ = receive('background')
         root = psutil.Process(proc.pid)
+        if args.trace and sys.platform == 'linux':
+            # Probe both builds in the same place. Do not insert an idle sleep
+            # or a process-tree walk on the launch path.
+            check = monotonic()
+            maps = Path(f'/proc/{proc.pid}/maps').read_bytes()
+            loaded = b'/libwebkit2gtk-' in maps or b'/libjavascriptcoregtk-' in maps
+            probe = dict(browser_loaded=loaded, probe_ms=1000 * (monotonic() - check))
+            if loaded and tags['build'] == 'candidate':
+                raise RuntimeError('Candidate mapped WebKit or JavaScriptCore before the first open')
         for cycle in range(args.cycles):
             before = monotonic()
             command('open')
@@ -161,6 +211,14 @@ def run(exe, directory, args, tags):
         return rows
     finally:
         stop(proc)
+        if probe is not None:
+            emit('background_probe', **tags, **probe)
+        if trace_reader is not None:
+            # Preserve partial traces even on a timeout. A surviving helper
+            # might still hold a pipe, so never block shutdown indefinitely.
+            trace_reader.join(timeout=1)
+            for marker in markers:
+                emit('native', **tags, **marker)
 
 
 def summarize(runs):
@@ -199,22 +257,21 @@ def main():
     parser.add_argument('--idle', type=float, default=1.0)
     parser.add_argument('--timeout', type=float, default=30.0)
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--first', choices=['baseline', 'candidate'],
+                        help='Choose the first build on this runner while keeping pair order balanced')
+    parser.add_argument('--trace', action='store_true',
+                        help='Record native startup markers and check lazy WebKit loading on Linux')
     args = parser.parse_args()
     if min(args.pairs, args.cycles) < 1 or not all(0 < x < math.inf for x in (args.idle, args.timeout)):
         parser.error('Counts, idle duration and timeout must be positive finite numbers')
     binaries = {name: getattr(args, name).resolve(strict=True) for name in ('baseline', 'candidate')}
+    orders = launch_orders(args.pairs, args.seed, args.first)
     emit('environment', os=platform.platform(), machine=platform.machine(), python=platform.python_version(),
          psutil=psutil.__version__, memory=MEMORY, pairs=args.pairs, cycles=args.cycles, seed=args.seed,
+         first=orders[0][0], trace=args.trace,
          idle_seconds=args.idle, timeout_seconds=args.timeout, p95_method='nearest_rank')
-    rng = random.Random(args.seed)
     runs = defaultdict(dict)
     failures = 0
-    # Balance order so one build does not pay most of the first-launch costs.
-    orderings = [list(binaries), list(reversed(binaries))]
-    orders = orderings * (args.pairs // 2)
-    if args.pairs % 2:
-        orders.append(rng.choice(orderings))
-    rng.shuffle(orders)
     for pair, order in enumerate(orders):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             directories = {build: Path(tmp) / build for build in order}

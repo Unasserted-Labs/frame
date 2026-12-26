@@ -7,6 +7,42 @@ public sealed record TrayMenuItem(string Label, Action Invoke)
 {
     public Action? OnPrimaryClick { get; init; }
     public Func<bool>? IsChecked { get; init; }
+
+    /// <summary>
+    /// On the first item, supply a native Windows flyout from cached state.
+    /// Called on the tray thread. Return null to use the usual primary click.
+    /// </summary>
+    public Func<TrayFlyout?>? Flyout { get; init; }
+
+    /// <summary>
+    /// On the first item, handle Windows primary activation with a custom popup.
+    /// Applies when Flyout is unset. Post UI work to the renderer thread.
+    /// </summary>
+    public Action<TrayAnchor>? OnFlyoutClick { get; init; }
+}
+
+/// <summary>Bounds of the notification icon in signed screen pixels.</summary>
+public readonly record struct TrayAnchor(int Left, int Top, int Right, int Bottom);
+
+/// <summary>
+/// A Windows status flyout with one to three buttons. Each button uses only Label and Invoke.
+/// Keep text short and suitable for public display. The tray copies the actions when shown.
+/// </summary>
+public sealed record TrayFlyout(string Heading, string Detail, params TrayMenuItem[] Actions)
+{
+    internal TrayFlyout Snapshot()
+    {
+        FrameTray.CheckLabel(Heading);
+        ArgumentNullException.ThrowIfNull(Detail);
+        if (Detail.Length > 255 || Detail.Any(char.IsControl))
+            throw new ArgumentException("Use a single-line detail of at most 255 characters.", nameof(Detail));
+        ArgumentNullException.ThrowIfNull(Actions);
+        if (Actions.Length is < 1 or > 3)
+            throw new ArgumentException("A flyout needs one to three actions.", nameof(Actions));
+        var copy = Actions.ToArray();
+        foreach (var button in copy) FrameTray.CheckItem(button);
+        return this with { Actions = copy };
+    }
 }
 
 /// <summary>
@@ -41,18 +77,18 @@ public abstract class FrameTray : IDisposable
         CheckLabel(title);
         CheckLabel(linuxIcon);
         if (macLabel != null) CheckLabel(macLabel);
-        foreach (var item in menu)
-        {
-            ArgumentNullException.ThrowIfNull(item);
-            ArgumentNullException.ThrowIfNull(item.Invoke);
-            CheckLabel(item.Label);
-        }
+        foreach (var item in menu) CheckItem(item);
 
         FrameTray tray = OperatingSystem.IsWindows() && Environment.Is64BitProcess
             ? new WindowsTray(title, menu, windowsIcon, notificationItem)
             : OperatingSystem.IsLinux() ? new LinuxTray(title, menu, linuxIcon)
             : OperatingSystem.IsMacOS() ? new MacTray(title, menu, macLabel ?? title)
             : throw new PlatformNotSupportedException("Requires 64-bit Windows, Linux with GTK 3 or macOS.");
+        return StartTray(tray);
+    }
+
+    internal static FrameTray StartTray(FrameTray tray)
+    {
         try { tray.Start(); return tray; }
         catch (Exception ex)
         {
@@ -62,7 +98,14 @@ public abstract class FrameTray : IDisposable
         }
     }
 
-    private static void CheckLabel(string label)
+    internal static void CheckItem(TrayMenuItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(item.Invoke);
+        CheckLabel(item.Label);
+    }
+
+    internal static void CheckLabel(string label)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         if (label.Length > 127 || label.Any(char.IsControl))
@@ -78,6 +121,17 @@ public abstract class FrameTray : IDisposable
     }
 
     public abstract bool IsVisible { get; }
+
+    /// <summary>
+    /// Asynchronously refresh an open native Windows flyout. Returning null dismisses it.
+    /// Does nothing while closed, after disposal or on other platforms.
+    /// </summary>
+    public void RefreshFlyout()
+    {
+        if (!Disposed) RequestRefresh();
+    }
+
+    private protected virtual void RequestRefresh() { }
 
     /// <summary>Returns whether the OS accepted the request. System settings can suppress delivery.</summary>
     public bool TryNotify(string message)

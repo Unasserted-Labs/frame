@@ -76,6 +76,15 @@ jobs:
         run: xvfb-run -a dotnet run -c Release --no-build --project samples/React -- --smoke
       - if: runner.os != 'Linux'
         run: dotnet run -c Release --no-build --project samples/React -- --smoke
+      - name: Exercise a React flyout with WebView2
+        if: runner.os == 'Windows'
+        run: dotnet run -c Release --no-build --project samples/React -- --tray --smoke
+      - name: Publish the browser-free notification area sample with Native AOT
+        if: runner.os == 'Windows'
+        run: |
+          dotnet publish samples/Tray -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot-tray
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Get-Process explorer -ErrorAction SilentlyContinue) { ./artifacts/aot-tray/Tray.exe --smoke }
       - name: Measure startup, interop and resource release
         if: runner.os == 'Linux'
         run: |
@@ -124,6 +133,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        first: [baseline, candidate]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -154,7 +164,7 @@ jobs:
           fi
           dotnet publish artifacts/control/samples/Background -r "$rid" -c Release --self-contained false -o artifacts/before
           dotnet publish samples/Background -r "$rid" -c Release --self-contained false -o artifacts/after
-          "${run[@]}" python benchmarks/compare.py "artifacts/before/$exe" "artifacts/after/$exe" --pairs 6 --cycles 2 --idle 0.5 > artifacts/compare.ndjson
+          "${run[@]}" python benchmarks/compare.py "artifacts/before/$exe" "artifacts/after/$exe" --pairs 6 --cycles 2 --idle 0.5 --trace --first ${{ matrix.first }} > artifacts/compare.ndjson
           tail -1 artifacts/compare.ndjson
       - name: Compare immediate destruction, expiry and retained reopen
         shell: bash
@@ -171,7 +181,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: frame-comparison-${{ runner.os }}
+          name: frame-comparison-${{ runner.os }}-${{ matrix.first }}-first
           path: |
             artifacts/compare.ndjson
             artifacts/retention.ndjson

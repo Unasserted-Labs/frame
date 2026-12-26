@@ -9,10 +9,14 @@ import sys
 src = Path(__file__).resolve().parents[1] / 'native'
 out = Path(sys.argv[1]).resolve()
 if sys.platform == 'linux':
-    flags = check_output(['pkg-config', '--cflags', '--libs', 'gtk+-3.0',
+    # WebKit is loaded by frame_open. Keep -z defs so stray direct calls
+    # outside the lazy API table fail at link time.
+    flags = check_output(['pkg-config', '--cflags', 'gtk+-3.0',
                           'webkit2gtk-4.1 >= 2.40', 'libnotify'], text=True)
+    libs = check_output(['pkg-config', '--libs', 'gtk+-3.0', 'libnotify'], text=True)
     run(['cc', '-std=c11', '-O2', '-fPIC', '-fvisibility=hidden', '-shared',
-         '-Wl,-z,defs', '-o', out, src / 'linux.c', *shlex.split(flags)], check=True)
+         '-Wl,-z,defs', '-o', out, src / 'linux.c', *shlex.split(flags),
+         *shlex.split(libs), '-ldl'], check=True)
 elif sys.platform == 'darwin':
     run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-O2', '-fvisibility=hidden',
          '-mmacosx-version-min=12.0', '-dynamiclib', '-framework', 'AppKit',

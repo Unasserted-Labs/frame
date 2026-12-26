@@ -1,6 +1,6 @@
 # FRAME
 
-FRAME hosts local web applications and native status panels from .NET 10. The desktop package uses Win32 with WebView2, GTK 3 with WebKitGTK, or AppKit with WKWebView. A background service can own the tray and start its first WebView on demand.
+FRAME hosts local web applications in the operating system’s browser engine from .NET 10. Bring plain HTML, React, Vue or another frontend. Native menus, tray flyouts and status panels are optional. The desktop package uses Win32 with WebView2, GTK 3 with WebKitGTK, or AppKit with WKWebView. A background service can own the tray and start its first WebView on demand.
 
 ```csharp
 using Frame;
@@ -32,12 +32,47 @@ dotnet run -c Release --project samples/Tray
 
 An interactive desktop is required for window samples. On Linux, xvfb-run works for window tests. Tray tests need an XEmbed panel. The [React sample](samples/React) uses TypeScript, Tailwind and a loopback server. Run `npm --prefix samples/React ci`, `npm --prefix samples/React run build` and `dotnet run -c Release --project samples/React`.
 
+## Windows tray flyouts
+
+Use a native flyout for actions that should work before the first web page opens. The first menu item supplies the primary activation behavior. Right-click still shows the ordinary menu. On other desktops the existing primary action remains available.
+
+```csharp
+using var tray = FrameTray.Create("Reader", [
+    new TrayMenuItem("Open library", OpenLibrary)
+    {
+        Flyout = () => new TrayFlyout("Reader", currentStatus,
+            new TrayMenuItem("Open library", OpenLibrary),
+            new TrayMenuItem("Sync", RequestSync))
+    },
+    new TrayMenuItem("Quit", RequestExit)
+]);
+```
+
+Use a thread-safe snapshot for `currentStatus`. The provider and commands run on the tray thread. Queue slow work elsewhere and call `tray.RefreshFlyout()` when the snapshot changes. Only public status belongs on this surface. Escape, a second activation or clicking away closes it. See the [standalone example](samples/Tray/Program.cs) and publish it with `dotnet publish samples/Tray -c Release -r win-x64 -p:PublishAot=true` for a browser-free Native AOT executable.
+
+To render HTML in a tray popup, set `OnFlyoutClick` instead and post the icon bounds to the FRAME dispatcher. The [React sample](samples/React) has a separate entry page for that popup. Run it with `--tray` on Windows. It uses the same local navigation and bridge rules as the full workspace, with an independent command list. There is no frontend runtime dependency in FRAME.
+
+```csharp
+new TrayMenuItem("Open library", OpenLibrary)
+{
+    OnFlyoutClick = icon => app.Post(() =>
+        app.ToggleFlyout("quick", new WindowOptions("Reader", localTrayUri, 360, 260)
+        {
+            FlyoutAnchor = (icon.Left, icon.Top, icon.Right, icon.Bottom)
+        }))
+}
+```
+
+Use a background app loop so closing a popup can leave the tray running. Each web flyout incurs browser startup on first use. By default it is destroyed on dismissal. If you opt into retention, reuse the same options and evict retained views when the account changes.
+
 ## Keep the desktop responsive
 
 - [Compact](samples/Compact) starts with a native label and button. Opening the workspace creates its first browser view. Dismiss the workspace and reopen it within five seconds to reuse the same document.
 - Set WindowOptions.OnClose to Destroy (default), Hide, Suspend or Adaptive. Dismiss follows that policy. Close always destroys. Adaptive uses WindowOptions.Retention and cancels pending expiry on focus. Treat suspension as best effort. Keep sensitive views disposable.
 - RunDesktopParallel overlaps service startup with the native loop. It calls the UI opener after the listener has started. The original RunDesktop retains its sequential behavior.
 - A DesktopSession owner may call PrepareMain after acquisition and before service initialization. The child must wait for its private launch line. Set CompactLaunch for a distinct primary-click URL. SeparateCompactWindow opts into a separate role when compact and full views have different retained state.
+- Set DesktopSession.Flyout before starting to override the primary action on Windows. During slow initialization call StartTray, then Ready once the listener can accept authenticated requests. Open requests coalesce by role until Ready. Disposing a failed startup drops pending requests and stops any prepared renderer. Existing Start combines both steps.
+- On Linux, the GTK host resolves WebKitGTK and JavaScriptCore when the first web document is requested. The runtime libraries stay loaded until process exit. A disposable renderer is the reliable memory boundary.
 - TrayPlacement.NearPointer clamps to a Windows work area and returns null for centered fallback elsewhere. WindowOptions.Borderless is optional.
 
 ## Development feed

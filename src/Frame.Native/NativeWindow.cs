@@ -29,6 +29,11 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
             MinHeight = options.MinHeight, X = pos.X, Y = pos.Y,
             Positioned = options.Position.HasValue ? 1 : 0, Borderless = options.Borderless ? 1 : 0
         };
+        if (options.FlyoutAnchor is { } anchor)
+        {
+            args.Flyout = args.Borderless = args.Positioned = 1;
+            (args.X, args.Y, args.AnchorRight, args.AnchorBottom) = anchor;
+        }
         try
         {
             args.Title = Marshal.StringToCoTaskMemUTF8(options.Title);

@@ -20,6 +20,7 @@ internal struct HostOptions
 {
     public nint Title, Source, Icon, UserAgent;
     public int Width, Height, MinWidth, MinHeight, X, Y, Positioned, Borderless;
+    public int Flyout, AnchorRight, AnchorBottom;
 }
 
 internal static partial class Host

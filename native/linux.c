@@ -2,13 +2,9 @@
 
 #include <gtk/gtk.h>
 #include <libnotify/notify.h>
-#include <webkit2/webkit2.h>
+#include "linux-webkit.h"
 #include <stdlib.h>
 #include <string.h>
-
-#if !WEBKIT_CHECK_VERSION(2, 40, 0)
-#error "FRAME requires WebKitGTK 4.1 version 2.40 or later"
-#endif
 
 // All state except the wake source belongs to the GTK main thread. Signal
 // closures hold numeric ids, never pointers to windows that a nested modal
@@ -196,9 +192,9 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
     gboolean allow = FALSE;
     if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION ||
         type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-        WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(
-            WEBKIT_NAVIGATION_POLICY_DECISION(decision));
-        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+        WebKitNavigationAction *action = web.webkit_navigation_policy_decision_get_navigation_action(
+            (WebKitNavigationPolicyDecision *)decision);
+        const char *uri = web.webkit_uri_request_get_uri(web.webkit_navigation_action_get_request(action));
         if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION)
             emit(id, FRAME_POPUP, uri, NULL);
         else {
@@ -206,19 +202,19 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
             allow = uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
         }
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
-        WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
-        allow = webkit_response_policy_decision_is_mime_type_supported(response);
-        if (allow && webkit_response_policy_decision_is_main_frame_main_resource(response)) {
+        WebKitResponsePolicyDecision *response = (WebKitResponsePolicyDecision *)decision;
+        allow = web.webkit_response_policy_decision_is_mime_type_supported(response);
+        if (allow && web.webkit_response_policy_decision_is_main_frame_main_resource(response)) {
             // Recheck the final URI after redirects. An error page must not
             // inherit a document challenge simply because its URI is trusted.
-            WebKitURIResponse *resource = webkit_response_policy_decision_get_response(response);
-            const char *uri = webkit_uri_response_get_uri(resource);
-            allow = webkit_uri_response_get_status_code(resource) < 400 &&
+            WebKitURIResponse *resource = web.webkit_response_policy_decision_get_response(response);
+            const char *uri = web.webkit_uri_response_get_uri(resource);
+            allow = web.webkit_uri_response_get_status_code(resource) < 400 &&
                     uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
         }
     }
-    if (allow && find(id) && !stopping) webkit_policy_decision_use(decision);
-    else webkit_policy_decision_ignore(decision);
+    if (allow && find(id) && !stopping) web.webkit_policy_decision_use(decision);
+    else web.webkit_policy_decision_ignore(decision);
     return TRUE;
 }
 
@@ -226,7 +222,7 @@ static void load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer id
 {
     Window *w = find(id);
     if (!w) return;
-    const char *uri = webkit_web_view_get_uri(view);
+    const char *uri = web.webkit_web_view_get_uri(view);
     if (event == WEBKIT_LOAD_STARTED) w->committed = FALSE;
     if (event == WEBKIT_LOAD_COMMITTED) {
         trace(id, "commit");
@@ -249,8 +245,8 @@ static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const ch
     // FINISHED follows both successful and failed loads. Never authorize
     // the default WebKit error page, even when its displayed URI is trusted.
     if (w) w->committed = FALSE;
-    if (!g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) &&
-        !g_error_matches(error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
+    if (!g_error_matches(error, web.webkit_network_error_quark(), WEBKIT_NETWORK_ERROR_CANCELLED) &&
+        !g_error_matches(error, web.webkit_policy_error_quark(), WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
         emit(id, FRAME_FAILED, NULL, "WebKit could not load the desktop document.");
     return TRUE;
 }
@@ -266,9 +262,9 @@ static void message_received(WebKitUserContentManager *manager, WebKitJavascript
 {
     (void)manager;
     Window *w = find(id);
-    JSCValue *value = webkit_javascript_result_get_js_value(result);
-    if (!w || !value || !jsc_value_is_string(value)) return;
-    GBytes *bytes = jsc_value_to_string_as_bytes(value);
+    JSCValue *value = web.webkit_javascript_result_get_js_value(result);
+    if (!w || !value || !web.jsc_value_is_string(value)) return;
+    GBytes *bytes = web.jsc_value_to_string_as_bytes(value);
     gsize size;
     const char *raw = g_bytes_get_data(bytes, &size);
     // The managed protocol accepts <=512 UTF-16 code units. Reject embedded
@@ -281,7 +277,7 @@ static void message_received(WebKitUserContentManager *manager, WebKitJavascript
         char *message = g_strndup(raw, size);
         // WebKitGTK reports a value, not a sender frame. The managed side
         // requires a fresh token delivered only into the top-level context.
-        emit(id, FRAME_MESSAGE, webkit_web_view_get_uri(w->view), message);
+        emit(id, FRAME_MESSAGE, web.webkit_web_view_get_uri(w->view), message);
         g_free(message);
     }
     g_bytes_unref(bytes);
@@ -291,7 +287,7 @@ static gboolean deny_permission(WebKitWebView *view, WebKitPermissionRequest *re
 {
     (void)view;
     (void)id;
-    webkit_permission_request_deny(request);
+    web.webkit_permission_request_deny(request);
     return TRUE;
 }
 
@@ -299,7 +295,7 @@ static gboolean deny_file(WebKitWebView *view, WebKitFileChooserRequest *request
 {
     (void)view;
     (void)id;
-    webkit_file_chooser_request_cancel(request);
+    web.webkit_file_chooser_request_cancel(request);
     return TRUE;
 }
 
@@ -319,26 +315,30 @@ int frame_open(uint64_t number, const frame_options *options)
     gpointer id = key(number);
     if (!windows || stopping || !id || find(id) || !options || !options->source || !options->title) return 0;
     gint64 start = g_getenv("FRAME_TRACE_STARTUP") ? g_get_monotonic_time() : 0;
-    WebKitUserContentManager *manager = webkit_user_content_manager_new();
+    if (!load_webkit()) return 0;
+    if (start)
+        g_printerr("FRAME GTK %" G_GUINT64_FORMAT " webkit-ready %.2f ms\n", (guint64)number,
+                   (g_get_monotonic_time() - start) / 1000.0);
+    WebKitUserContentManager *manager = web.webkit_user_content_manager_new();
     g_signal_connect(manager, "script-message-received::frame", G_CALLBACK(message_received), id);
-    if (!webkit_user_content_manager_register_script_message_handler(manager, "frame")) {
+    if (!web.webkit_user_content_manager_register_script_message_handler(manager, "frame")) {
         g_object_unref(manager);
         return 0;
     }
-    WebKitWebView *view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(manager));
+    WebKitWebView *view = (WebKitWebView *)web.webkit_web_view_new_with_user_content_manager(manager);
     g_object_unref(manager);
-    WebKitSettings *settings = webkit_web_view_get_settings(view);
-    webkit_settings_set_enable_developer_extras(settings, FALSE);
-    webkit_settings_set_disable_web_security(settings, FALSE);
-    webkit_settings_set_allow_file_access_from_file_urls(settings, FALSE);
-    webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
-    webkit_settings_set_allow_top_navigation_to_data_urls(settings, FALSE);
-    webkit_settings_set_javascript_can_open_windows_automatically(settings, FALSE);
-    webkit_settings_set_javascript_can_access_clipboard(settings, FALSE);
-    webkit_settings_set_enable_media_stream(settings, FALSE);
-    webkit_settings_set_enable_webrtc(settings, FALSE);
-    webkit_settings_set_media_playback_requires_user_gesture(settings, TRUE);
-    if (options->user_agent) webkit_settings_set_user_agent(settings, options->user_agent);
+    WebKitSettings *settings = web.webkit_web_view_get_settings(view);
+    web.webkit_settings_set_enable_developer_extras(settings, FALSE);
+    web.webkit_settings_set_disable_web_security(settings, FALSE);
+    web.webkit_settings_set_allow_file_access_from_file_urls(settings, FALSE);
+    web.webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
+    web.webkit_settings_set_allow_top_navigation_to_data_urls(settings, FALSE);
+    web.webkit_settings_set_javascript_can_open_windows_automatically(settings, FALSE);
+    web.webkit_settings_set_javascript_can_access_clipboard(settings, FALSE);
+    web.webkit_settings_set_enable_media_stream(settings, FALSE);
+    web.webkit_settings_set_enable_webrtc(settings, FALSE);
+    web.webkit_settings_set_media_playback_requires_user_gesture(settings, TRUE);
+    if (options->user_agent) web.webkit_settings_set_user_agent(settings, options->user_agent);
 
     g_signal_connect(view, "decide-policy", G_CALLBACK(decide_policy), id);
     g_signal_connect(view, "load-changed", G_CALLBACK(load_changed), id);
@@ -361,7 +361,7 @@ int frame_open(uint64_t number, const frame_options *options)
     // Start the initial navigation before mapping the top-level window.
     // Otherwise the renderer may wait on an empty first frame.
     gtk_widget_show(GTK_WIDGET(view));
-    if (find(id)) webkit_web_view_load_uri(view, options->source);
+    if (find(id)) web.webkit_web_view_load_uri(view, options->source);
     if (find(id)) gtk_widget_show_all(window);
     trace(id, "mapped");
     return 1;
@@ -374,7 +374,7 @@ static void post_message(WebKitWebView *view, const char *message)
     g_variant_dict_init(&args, NULL);
     g_variant_dict_insert(&args, "payload", "s", message);
     GVariant *values = g_variant_ref_sink(g_variant_dict_end(&args));
-    webkit_web_view_call_async_javascript_function(view, "window.__frameReceive(payload);", -1,
+    web.webkit_web_view_call_async_javascript_function(view, "window.__frameReceive(payload);", -1,
         values, NULL, NULL, NULL, NULL, NULL);
     g_variant_unref(values);
 }
@@ -404,7 +404,7 @@ int frame_command_window(uint64_t number, int command, int a, int b, const char 
         break;
     case FRAME_ZOOM:
         if (!w->view || a < 50 || a > 200) return 0;
-        webkit_web_view_set_zoom_level(w->view, a / 100.0);
+        web.webkit_web_view_set_zoom_level(w->view, a / 100.0);
         break;
     case FRAME_FULLSCREEN:
         if (a) gtk_window_fullscreen(top);

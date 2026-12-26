@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Standalone notification area menus for .NET background processes.</Description>
+    <Description>Standalone notification area menus and Windows flyouts for .NET background processes.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Frame.Tests" />
+  </ItemGroup>
 </Project>

@@ -66,3 +66,9 @@ python benchmarks/retention.py artifacts/compact/Compact --retentions 0 5 30 --d
 ```
 
 Use Compact.exe on Windows. Each row records real elapsed time, so the full matrix takes at least 12 minutes. CI runs three repeats each of immediate destruction, expiry at one second and retention for five seconds with a one-second delay. The p95 in a three-trial group is just its slowest trial. This workload isolates reopening and omits account and mailbox work.
+
+## First launch on a new runner
+
+Run `compare.py` with `--trace --first baseline` on one clean runner and `--trace --first candidate` on another. CI runs both orders for each OS. The first launch is pair 0, fresh profile, order 0, cycle 0. Report it separately and keep it in the overall results. Changing the profile folder cannot restore a cold machine.
+
+The native rows carry cumulative markers from the corresponding open. On Windows compare controller-ready, navigation, document-check, document-checked, commit (ContentLoading) and first-message. The document check measures the local allowlist callback. The remaining gap may include other work. There are no URLs, credentials or raw stderr in those records. On Linux the background probe checks both builds for WebKitGTK or JavaScriptCore before the first open and rejects an eager candidate. The time for that probe is included in launch_to_ready_ms and recorded separately. Use the default untraced mode to estimate instrumentation overhead. Two machines per OS establish ordering coverage only. Repeat on independent desktops before drawing conclusions about first-launch percentiles.

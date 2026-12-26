@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["main.tsx", "vite.config.ts"]
+  "include": ["main.tsx", "flyout.tsx", "vite.config.ts"]
 }

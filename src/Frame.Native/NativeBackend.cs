@@ -15,7 +15,8 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
     private bool background, accepting, stopping;
 
     public Features Features => Features.Windows | Features.MultipleWindows | Features.Dialogs |
-        Features.DocumentMessages | Features.StatusPanels | (notifications ? Features.Notifications : Features.None);
+        Features.DocumentMessages | Features.StatusPanels |
+        (OperatingSystem.IsWindows() ? Features.WebFlyouts : Features.None) | (notifications ? Features.Notifications : Features.None);
 
     public int Run(Action started, bool background)
     {

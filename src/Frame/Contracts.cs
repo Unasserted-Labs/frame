@@ -4,7 +4,7 @@ namespace Frame;
 public enum Features
 {
     None = 0, Windows = 1, Dialogs = 2, Notifications = 4,
-    MultipleWindows = 8, DocumentMessages = 16, StatusPanels = 32
+    MultipleWindows = 8, DocumentMessages = 16, StatusPanels = 32, WebFlyouts = 64
 }
 
 public enum CloseBehavior { Destroy, Hide, Suspend, Adaptive }
@@ -23,6 +23,8 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public int MinWidth { get; init; } = 320;
     public int MinHeight { get; init; } = 240;
     public (int X, int Y)? Position { get; init; }
+    /// <summary>Windows notification icon bounds in signed screen pixels. The popup uses logical Width and Height.</summary>
+    public (int Left, int Top, int Right, int Bottom)? FlyoutAnchor { get; init; }
     public bool Borderless { get; init; }
     public string? Icon { get; init; }
     public string? UserAgent { get; init; }
@@ -47,6 +49,9 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
         if (!Enum.IsDefined(OnClose)) throw new ArgumentOutOfRangeException(nameof(OnClose));
         if (OnClose == CloseBehavior.Adaptive && (Retention <= TimeSpan.Zero || Retention > TimeSpan.FromDays(1)))
             throw new ArgumentOutOfRangeException(nameof(Retention));
+        if (FlyoutAnchor is { } anchor &&
+            (Panel != null || Position != null || anchor.Left >= anchor.Right || anchor.Top >= anchor.Bottom))
+            throw new ArgumentException("A web flyout needs nonempty icon bounds and no explicit position.", nameof(FlyoutAnchor));
         if (Panel != null)
         {
             ArgumentNullException.ThrowIfNull(Panel.Invoke);

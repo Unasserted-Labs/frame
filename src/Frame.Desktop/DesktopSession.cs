@@ -6,6 +6,10 @@ namespace Frame;
 public sealed class DesktopSession : IDisposable
 {
     public const int QuitRequested = 42;
+    /// <summary>Optional Windows primary-click content. Return a cached snapshot without blocking the tray thread.</summary>
+    public Func<TrayFlyout?>? Flyout { get; set; }
+    public void RefreshFlyout() => tray?.RefreshFlyout();
+
     public Func<string>? CompactLaunch { get; set; }
     /// <summary>Keep compact views separate when they outlive a dismissal.</summary>
     public bool SeparateCompactWindow { get; set; }
@@ -17,7 +21,8 @@ public sealed class DesktopSession : IDisposable
     private volatile FrameTray? tray;
     private Action? quit;
     private Action? open;
-    private bool pending, disposed;
+    private bool pending, disposed, ready;
+    private readonly Dictionary<string, Func<string>> deferred = [];
 
     private DesktopSession(string id, bool background)
     {
@@ -81,6 +86,18 @@ public sealed class DesktopSession : IDisposable
         byte[]? windowsIcon = null, string linuxIcon = "application-x-executable", string? macLabel = null,
         int notificationItem = 0, string? windowsLauncher = null)
     {
+        StartTray(title, launch, stop, commands, windowsIcon, linuxIcon, macLabel, notificationItem, windowsLauncher);
+        Ready();
+    }
+
+    /// <summary>
+    /// Register the tray while the owner initializes. Commands can call Open immediately.
+    /// Renderer requests coalesce by role and no launch line is issued before Ready.
+    /// </summary>
+    public void StartTray(string title, Func<string> launch, Action stop, TrayMenuItem[]? commands = null,
+        byte[]? windowsIcon = null, string linuxIcon = "application-x-executable", string? macLabel = null,
+        int notificationItem = 0, string? windowsLauncher = null)
+    {
         ArgumentNullException.ThrowIfNull(launch);
         ArgumentNullException.ThrowIfNull(stop);
         lock (windows)
@@ -94,7 +111,7 @@ public sealed class DesktopSession : IDisposable
                 var compact = CompactLaunch;
                 Open(SeparateCompactWindow && compact != null ? "compact" : "main", compact ?? launch);
             }
-            List<TrayMenuItem> items = [new("Open " + title, open) { OnPrimaryClick = Primary }, .. commands ?? []];
+            List<TrayMenuItem> items = [new("Open " + title, open) { OnPrimaryClick = Primary, Flyout = Flyout }, .. commands ?? []];
             if (OperatingSystem.IsWindows() && windowsLauncher != null && File.Exists(windowsLauncher))
                 items.Add(WindowsStartup.Toggle(id, windowsLauncher));
             items.Add(new("Quit " + title, stop));
@@ -109,6 +126,21 @@ public sealed class DesktopSession : IDisposable
             }
             if (pending) open();
         }
+    }
+
+    /// <summary>Allow window requests once the local owner is ready to serve them.</summary>
+    public void Ready()
+    {
+        lock (windows)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (quit == null) throw new InvalidOperationException("Start the tray first.");
+            if (ready) return;
+            ready = true;
+            foreach (var (role, launch) in deferred) Open(role, launch);
+            deferred.Clear();
+        }
+        RefreshFlyout();
         // GTK reports embedding asynchronously. Never leave a silent host without a way back.
         if (OperatingSystem.IsLinux() && tray != null && !pending)
             _ = CheckPanelAsync();
@@ -146,6 +178,7 @@ public sealed class DesktopSession : IDisposable
         {
             if (disposed) return;
             if (quit == null) throw new InvalidOperationException("Start the session first.");
+            if (!ready) { deferred.TryAdd(role, launch); return; }
             if (windows.TryGetValue(role, out var existing))
             {
                 if (!existing.HasExited)
@@ -235,6 +268,7 @@ public sealed class DesktopSession : IDisposable
             remaining = prepared == null ? [.. windows.Values] : [.. windows.Values, prepared];
             prepared = null;
             windows.Clear();
+            deferred.Clear();
         }
         tray?.Dispose();
         foreach (var child in remaining) Close(child);

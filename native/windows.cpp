@@ -43,6 +43,7 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t WindowClass[] = L"UnassertedLabs.Frame.Host.1";
 constexpr UINT Dispatch = WM_APP + 121;
 constexpr int PanelButton = 101;
+constexpr UINT_PTR DismissFlyout = 1;
 std::atomic<HWND> dispatcher{nullptr};
 
 void check(HRESULT hr) { if (FAILED(hr)) throw hr; }
@@ -80,7 +81,8 @@ struct Window : std::enable_shared_from_this<Window> {
     HWND label = nullptr, button = nullptr;
     HFONT font = nullptr;
     bool panel = false, visible = false, fullscreen = false, closed = false;
-    bool suspendRequested = false, attaching = false;
+    bool suspendRequested = false, attaching = false, flyout = false;
+    RECT anchor{};
     int minWidth = 1, minHeight = 1, zoom = 100;
     LONG_PTR oldStyle = 0;
     WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
@@ -200,7 +202,7 @@ void Window::layout() {
 }
 
 void Window::full(bool enabled) {
-    if (fullscreen == enabled) return;
+    if (flyout || fullscreen == enabled) return;
     if (enabled) {
         MONITORINFO info{sizeof(MONITORINFO)};
         if (!GetWindowPlacement(handle, &placement) ||
@@ -239,6 +241,23 @@ void Window::bind() {
     // Controller.Close disconnects all the handlers together.
     EventRegistrationToken token{};
     const auto weak = weak_from_this();
+    if (flyout) {
+        // A focused WebView receives keys in its child HWND. Leave the COM
+        // callback before closing the controller or destroying its parent.
+        check(controller->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
+            [weak](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
+                return withWindow(weak, [&](Window& w) {
+                    UINT key = 0;
+                    COREWEBVIEW2_KEY_EVENT_KIND kind{};
+                    check(args->get_VirtualKey(&key));
+                    check(args->get_KeyEventKind(&kind));
+                    if (key == VK_ESCAPE && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN) {
+                        check(args->put_Handled(TRUE));
+                        PostMessageW(w.handle, WM_CLOSE, 0, 0);
+                    }
+                });
+            }).Get(), &token));
+    }
     // A navigation veto prevents a commit, but Chromium can initiate the
     // request concurrently. Filter documents before network I/O as well.
     // Reuse FRAME's stateless allowlist without mutating pending navigation.
@@ -250,6 +269,7 @@ void Window::bind() {
     check(web->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
         [weak](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
             return withWindow(weak, [&](Window& w) {
+                w.trace("document-check");
                 ComPtr<ICoreWebView2WebResourceRequest> request;
                 ComText uri;
                 bool allowed = false;
@@ -257,6 +277,7 @@ void Window::bind() {
                     SUCCEEDED(request->get_Uri(&uri.value)) && uri.value) {
                     allowed = loop->send(w.id, FRAME_CHECK_DOCUMENT, utf8(uri.value).c_str()) == 1;
                 }
+                w.trace("document-checked");
                 if (allowed) return;
                 ComPtr<ICoreWebView2WebResourceResponse> denied;
                 check(loop->environment->CreateWebResourceResponse(nullptr, 403,
@@ -469,6 +490,29 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
     auto w = ptr->weak_from_this().lock();
     if (!w) return DefWindowProcW(hwnd, msg, wp, lp);
     switch (msg) {
+    case WM_ACTIVATE:
+        if (w->flyout) {
+            KillTimer(hwnd, DismissFlyout);
+            if (LOWORD(wp) == WA_INACTIVE && w->visible && !loop->dialog) {
+                // Explorer takes focus on mouse down. Let the tray's select
+                // callback toggle this instance before the fallback dismissal.
+                POINT p{};
+                const bool icon = GetCursorPos(&p) && PtInRect(&w->anchor, p);
+                SetTimer(hwnd, DismissFlyout, icon ? GetDoubleClickTime() : 1, nullptr);
+            }
+        }
+        break;
+    case WM_TIMER:
+        if (w->flyout && wp == DismissFlyout) {
+            KillTimer(hwnd, DismissFlyout);
+            if (w->visible && GetActiveWindow() != hwnd && !loop->dialog)
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        break;
+    case WM_KEYDOWN:
+        if (w->flyout && wp == VK_ESCAPE) { PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0; }
+        break;
     case WM_CLOSE:
         if (!w->closed && loop->send(w->id, FRAME_CLOSE_REQUEST) && !w->closed) DestroyWindow(hwnd);
         return 0;
@@ -508,7 +552,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
         return 0;
     }
     case WM_GETMINMAXINFO: {
-        if (!w->fullscreen) {
+        if (!w->fullscreen && !w->flyout) {
             auto* limits = reinterpret_cast<MINMAXINFO*>(lp);
             const UINT dpi = GetDpiForWindow(hwnd);
             limits->ptMinTrackSize.x = MulDiv(w->minWidth, dpi, 96);
@@ -530,6 +574,19 @@ void sizeWindow(Window& w, int width, int height, bool center) {
     if (!GetMonitorInfoW(MonitorFromWindow(w.handle, MONITOR_DEFAULTTONEAREST), &mi) ||
         !GetWindowRect(w.handle, &rect)) throw E_FAIL;
     const RECT& work = mi.rcWork;
+    if (w.flyout) {
+        RECT icon = w.anchor;
+        SIZE size{std::min<LONG>(cx, work.right-work.left), std::min<LONG>(cy, work.bottom-work.top)};
+        POINT point{icon.right, icon.top};
+        RECT popup{};
+        if (!CalculatePopupWindowPosition(&point, &size, TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_WORKAREA,
+                                          &icon, &popup)) throw E_FAIL;
+        const LONG x = std::clamp(popup.left, work.left, work.right-size.cx);
+        const LONG y = std::clamp(popup.top, work.top, work.bottom-size.cy);
+        if (!SetWindowPos(w.handle, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE))
+            throw E_FAIL;
+        return;
+    }
     const int x = center ? work.left + (work.right - work.left - cx) / 2 : rect.left;
     const int y = center ? work.top + (work.bottom - work.top - cy) / 2 : rect.top;
     const int left = std::max<LONG>(work.left, std::min<LONG>(x, work.right - cx));
@@ -562,13 +619,16 @@ int openWindow(uint64_t id, const frame_options& o, const char* text, const char
     w->minWidth = o.min_width;
     w->minHeight = o.min_height;
     w->panel = action != nullptr;
+    w->flyout = o.flyout != 0;
+    w->anchor = {o.x, o.y, o.anchor_right, o.anchor_bottom};
     const auto title = wide(o.title);
     loop->windows.emplace(id, w);
     try {
         const DWORD style = o.borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW;
-        auto hwnd = CreateWindowExW(0, WindowClass, title.c_str(), style | WS_CLIPCHILDREN,
+        const DWORD extended = w->flyout ? WS_EX_TOOLWINDOW | WS_EX_TOPMOST : 0;
+        auto hwnd = CreateWindowExW(extended, WindowClass, title.c_str(), style | WS_CLIPCHILDREN,
             o.positioned ? o.x : CW_USEDEFAULT, o.positioned ? o.y : CW_USEDEFAULT,
-            o.width, o.height, nullptr, nullptr, GetModuleHandleW(nullptr), w.get());
+            w->flyout ? 1 : o.width, w->flyout ? 1 : o.height, nullptr, nullptr, GetModuleHandleW(nullptr), w.get());
         if (!hwnd) throw E_FAIL;
         w->trace("created");
         sizeWindow(*w, o.width, o.height, !o.positioned);
@@ -583,6 +643,7 @@ int openWindow(uint64_t id, const frame_options& o, const char* text, const char
         if (w->panel) panelControls(*w, text, action);
         else loop->browser(w);
         ShowWindow(hwnd, SW_SHOW);
+        if (w->flyout) SetForegroundWindow(hwnd);
         w->visibility();
         w->trace("mapped");
         return 1;
@@ -706,6 +767,7 @@ int frame_command_window(uint64_t id, int command, int a, int b, const char* dat
             }
             break;
         case FRAME_HIDE:
+            if (w->flyout) KillTimer(hwnd, DismissFlyout);
             ShowWindow(hwnd, SW_HIDE);
             w->visibility();
             break;

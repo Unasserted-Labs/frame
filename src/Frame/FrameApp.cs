@@ -55,6 +55,7 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
         }
         backend.Require(windows.Count == 0 ? Features.Windows : Features.Windows | Features.MultipleWindows);
         if (options.Panel != null) backend.Require(Features.StatusPanels);
+        if (options.FlyoutAnchor != null) backend.Require(Features.WebFlyouts);
         var window = new FrameWindow(this, backend.Create(options), options, () => windows.Remove(id));
         windows.Add(id, window);
         try
@@ -64,6 +65,32 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
             return window;
         }
         catch { window.Detach(); throw; }
+    }
+
+    /// <summary>
+    /// Toggle a transient web surface on the dispatcher. A retained page is reusable only
+    /// at the same icon and with the same options. Use a distinct id for each security context.
+    /// </summary>
+    public void ToggleFlyout(string id, WindowOptions options, Action<FrameWindow>? configure = null)
+    {
+        VerifyAccess();
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        options.Validate();
+        if (options.FlyoutAnchor == null) throw new ArgumentException("Missing flyout anchor.", nameof(options));
+        backend.Require(Features.WebFlyouts);
+        if (windows.TryGetValue(id, out var existing))
+        {
+            if (existing.Options.FlyoutAnchor == null)
+                throw new InvalidOperationException("This id belongs to a regular window.");
+            if (!existing.IsRetained) { existing.Dismiss(); return; }
+            if (existing.Options == options && existing.Options.Source.AbsoluteUri == options.Source.AbsoluteUri)
+            {
+                existing.Focus();
+                return;
+            }
+            existing.Close();
+        }
+        Open(id, options, configure);
     }
 
     /// <summary>Evict dismissed views on a security boundary or under memory pressure.</summary>
@@ -101,6 +128,7 @@ public sealed partial class FrameWindow
     private readonly INativeWindow native;
     private readonly Action remove;
     private readonly WindowOptions options;
+    internal WindowOptions Options => options;
     public bool IsClosed { get; private set; }
     public event Action? Closed;
     public event Action? Ready;

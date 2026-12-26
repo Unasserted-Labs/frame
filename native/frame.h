@@ -25,6 +25,7 @@ typedef int (*frame_callback)(void *context, uint64_t id, int event,
 typedef struct frame_options {
     const char *title, *source, *icon, *user_agent;
     int width, height, min_width, min_height, x, y, positioned, borderless;
+    int flyout, anchor_right, anchor_bottom; // Win32. x,y are the icon's top left.
 } frame_options;
 enum frame_command {
     FRAME_SHOW = 1, FRAME_HIDE, FRAME_MINIMIZE, FRAME_FOCUS, FRAME_RESIZE,
