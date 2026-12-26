@@ -1,12 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <FrameVersion Condition="'$(FrameVersion)' == ''">$(Version)</FrameVersion>
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.7]" />
-    <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[0.1.0-dev.7]" />
+    <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
+    <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[$(FrameVersion)]" />
   </ItemGroup>
   <Target Name="RecordBundleInputs" AfterTargets="PrepareForBundle" Condition="'$(PublishSingleFile)' == 'true'">
     <WriteLinesToFile File="$(BaseIntermediateOutputPath)bundle-files.txt" Lines="@(FilesToBundle->'%(RelativePath)')" Overwrite="true" />

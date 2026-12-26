@@ -1,18 +1,26 @@
 """Create a local feed. No publication or source registration."""
+from argparse import ArgumentParser
 from pathlib import Path
 from subprocess import run
-import sys
+from zipfile import ZipFile
 
-root = Path(__file__).resolve().parents[1]
-feed = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / 'artifacts/feed'
+from packages import PROBE_VERSION, ROOT, VERSION
+
+parser = ArgumentParser(description=__doc__)
+parser.add_argument("feed", type=Path, nargs="?", default=ROOT / "artifacts/feed")
+parser.add_argument("--probe", action="store_true", help="Package the test backend instead of the native host")
+args = parser.parse_args()
+feed = args.feed.resolve()
 feed.mkdir(parents=True, exist_ok=True)
-probe = '--probe' in sys.argv
-version = '0.1.0-dev.7' + ('-probe' if probe else '')
+version = PROBE_VERSION if args.probe else VERSION
 projects = ['Frame', 'Frame.AspNetCore', 'Frame.Tray', 'Frame.Desktop']
-if not probe:
+if not args.probe:
     projects.insert(1, 'Frame.Native')
 for project in projects:
-    run(['dotnet', 'pack', str(root / 'src' / project / (project + '.csproj')),
-         '-c', 'Release', '-m:1', '-o', str(feed), f'-p:Version={version}', f'-p:FrameProbe={str(probe).lower()}'], check=True, cwd=root)
-    if not (feed / f'UnassertedLabs.{project}.{version}.nupkg').is_file():
-        raise SystemExit('Missing expected package for ' + project)
+    run(['dotnet', 'pack', str(ROOT / 'src' / project / (project + '.csproj')),
+         '-c', 'Release', '-m:1', '-o', str(feed), f'-p:Version={version}', f'-p:FrameProbe={str(args.probe).lower()}'], check=True, cwd=ROOT)
+    package = feed / f'UnassertedLabs.{project}.{version}.nupkg'
+    with ZipFile(package) as archive:
+        # Check the actual package rather than just the project output directory.
+        if f"lib/net10.0/{project}.xml" not in archive.namelist():
+            raise SystemExit(f"Missing IntelliSense file in {package.name}")

@@ -6,16 +6,17 @@ import subprocess
 import sys
 import tempfile
 
-root = Path(__file__).resolve().parents[1]
+from packages import ROOT, VERSION
+
 with tempfile.TemporaryDirectory() as temp:
     here = Path(temp)
     sample = here / 'consumer'
-    shutil.copytree(root / 'tests/PackageConsumer', sample, ignore=shutil.ignore_patterns('bin', 'obj'))
+    shutil.copytree(ROOT / 'tests/PackageConsumer', sample, ignore=shutil.ignore_patterns('bin', 'obj'))
     env = dict(os.environ, NUGET_PACKAGES=str(here / 'cache'))
     (sample / 'NuGet.Config').write_text(f"""<configuration>
       <packageSources>
         <clear />
-        <add key="frame" value="{(root / 'artifacts/feed').as_uri()}" />
+        <add key="frame" value="{(ROOT / 'artifacts/feed').as_uri()}" />
         <add key="upstream" value="https://api.nuget.org/v3/index.json" />
       </packageSources>
       <packageSourceMapping>
@@ -30,7 +31,7 @@ with tempfile.TemporaryDirectory() as temp:
         flags = [] if mode == 'app' else [
             '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
             '--self-contained', 'false']
-        subprocess.run(['dotnet', 'publish', '-c', 'Release', '-m:1', '-o', str(output), *flags],
+        subprocess.run(['dotnet', 'publish', '-c', 'Release', '-m:1', '-o', str(output), f'-p:FrameVersion={VERSION}', *flags],
                        cwd=sample, env=env, check=True)
         inputs = (sample / 'obj/project.assets.json').read_text(encoding='utf-8')
         inputs += (output / 'PackageConsumer.deps.json' if mode == 'app' else

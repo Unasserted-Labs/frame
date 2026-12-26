@@ -12,6 +12,26 @@ return app.Run(ui => ui.Open("main", new("Reader", page, 1200, 800)));
 
 Copy index.html to the output and enter Run from the process main thread. A foreground loop exits on last close. Use background mode for a persistent loop and Post to marshal work from other threads. Read the [document security model](docs/architecture.md) before exposing native commands.
 
+## Choose your starting point
+
+| Application | Package | Working example |
+|---|---|---|
+| One window with local files | `UnassertedLabs.Frame.Desktop` | [Minimal](samples/Minimal) |
+| A frontend served by your .NET host | Desktop plus `UnassertedLabs.Frame.AspNetCore` | [React](samples/React) |
+| A background process with a native menu or flyout | `UnassertedLabs.Frame.Tray` | [Tray](samples/Tray) |
+| A native status panel that opens a web workspace | `UnassertedLabs.Frame.Desktop` | [Compact](samples/Compact) |
+
+For a standalone .NET 10 project, build the [local feed](#development-feed) on the target OS and add it as a NuGet source. Use the following project items with the opening example. Include an `index.html` in the project directory. The package includes XML documentation for editor completion.
+
+```xml
+<ItemGroup>
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.8]" />
+  <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
+</ItemGroup>
+```
+
+Bind commands in the window configuration callback. Load `FrameScript.Source` before the frontend entry point, then check `window.frameDesktop?.ready` or listen for `frame-ready`. The [package consumer](tests/PackageConsumer/Program.cs) shows a complete round trip. Give each window its own command list. FRAME does not require an HTTP server or a specific bundler.
+
 ## Build
 
 Install the .NET 10 SDK and Python 3.10 or later. Build on the target OS and architecture. MSBuild invokes [eng/native.py](eng/native.py) for source builds. Applications using the packaged native host only need the runtime dependencies.
@@ -58,7 +78,7 @@ new TrayMenuItem("Open library", OpenLibrary)
     OnFlyoutClick = icon => app.Post(() =>
         app.ToggleFlyout("quick", new WindowOptions("Reader", localTrayUri, 360, 260)
         {
-            FlyoutAnchor = (icon.Left, icon.Top, icon.Right, icon.Bottom)
+            FlyoutAnchor = icon.Bounds
         }))
 }
 ```
@@ -77,7 +97,7 @@ Use a background app loop so closing a popup can leave the tray running. Each we
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five local packages at version `0.1.0-dev.7` in artifacts/feed. Each build includes its own platform binary. Keep development feeds and NuGet caches separate across RIDs. Add the matching local directory as a package source, reference UnassertedLabs.Frame.Desktop, and optionally add UnassertedLabs.Frame.AspNetCore. Use [PackageConsumer](tests/PackageConsumer) for exact references. Consumers on dev.6 must update their feed revision and package pins and rebuild. Direct Frame.PhotinoX users must switch to FrameDesktop.Create.
+Run `python eng/pack.py` to build the five local packages in artifacts/feed. The scripts read the package version from [Directory.Build.props](Directory.Build.props). Each build includes its own platform binary. Keep development feeds and NuGet caches separate across RIDs. Add the matching local directory as a package source, reference UnassertedLabs.Frame.Desktop, and optionally add UnassertedLabs.Frame.AspNetCore. Use [PackageConsumer](tests/PackageConsumer) for exact references. Consumers on an earlier development version must update their feed revision and package pins and rebuild. Direct Frame.PhotinoX users must switch to FrameDesktop.Create.
 
 Run `python eng/verify-package.py` in a desktop session to publish a clean consumer with an empty package cache. It checks restore graphs and single-file bundle inputs and validates a real document round trip in both publish modes. CI also checks the [bridge](tests/bridge.mjs), [navigation policy](tests/native/Policy), Linux Native AOT sample, [provider comparisons](benchmarks) and [public package APIs](DESIGN.md). No public packages are published by this workflow.
 

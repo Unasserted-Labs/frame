@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsPackable>true</IsPackable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>FRAME platform window and WebView bindings</Description>
     <NativeRid>$(NETCoreSdkRuntimeIdentifier)</NativeRid>
@@ -21,10 +20,13 @@
           CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(NativeRid)/native/" />
     <NativeSource Include="../../native/*;../../eng/native.py;$(MSBuildProjectFullPath)" />
   </ItemGroup>
-  <Target Name="BuildNativeHost" BeforeTargets="PrepareForBuild"
-          Inputs="@(NativeSource)" Outputs="$(NativeDir)/$(NativeFile)">
+  <!-- Validate even when a host for a previous, local build is up to date. -->
+  <Target Name="ValidateNativeHost">
     <Error Condition="'$(NativeFile)' == '' Or ('$(RuntimeIdentifier)' != '' And '$(RuntimeIdentifier)' != '$(NativeRid)')"
            Text="Build FRAME on the target operating system and architecture." />
+  </Target>
+  <Target Name="BuildNativeHost" BeforeTargets="PrepareForBuild" DependsOnTargets="ValidateNativeHost"
+          Inputs="@(NativeSource)" Outputs="$(NativeDir)/$(NativeFile)">
     <MakeDir Directories="$(NativeDir)" />
     <Exec Command="&quot;$(Python)&quot; ../../eng/native.py &quot;$(NativeDir)/$(NativeFile)&quot; &quot;$(NuGetPackageRoot)microsoft.web.webview2/$(WebViewSDK)&quot;" />
   </Target>

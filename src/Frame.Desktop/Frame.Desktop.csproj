@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsPackable>true</IsPackable>
     <Description>FRAME desktop runtime with the default platform implementation.</Description>
   </PropertyGroup>
   <ItemGroup>
