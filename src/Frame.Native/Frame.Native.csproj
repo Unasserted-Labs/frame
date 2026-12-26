@@ -18,11 +18,10 @@
     <InternalsVisibleTo Include="Frame.Tests" />
     <PackageDownload Include="Microsoft.Web.WebView2" Version="[$(WebViewSDK)]" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <None Include="$(NativeDir)/$(NativeFile)" Link="$(NativeFile)" CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(NativeRid)/native/"
-          Condition="'$(SkipFrameNative)' != 'true'" />
+          CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(NativeRid)/native/" />
     <NativeSource Include="../../native/*;../../eng/native.py;$(MSBuildProjectFullPath)" />
   </ItemGroup>
-  <Target Name="BuildNativeHost" BeforeTargets="PrepareForBuild" Condition="'$(SkipFrameNative)' != 'true'"
+  <Target Name="BuildNativeHost" BeforeTargets="PrepareForBuild"
           Inputs="@(NativeSource)" Outputs="$(NativeDir)/$(NativeFile)">
     <Error Condition="'$(NativeFile)' == '' Or ('$(RuntimeIdentifier)' != '' And '$(RuntimeIdentifier)' != '$(NativeRid)')"
            Text="Build FRAME on the target operating system and architecture." />

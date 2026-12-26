@@ -18,6 +18,7 @@ typedef struct {
     GtkWidget *window;
     WebKitWebView *view;
     gboolean visible, committed;
+    gint64 trace_start;
 } Window;
 
 static GHashTable *windows;
@@ -33,6 +34,15 @@ static gboolean accepting;
 
 static gpointer key(uint64_t id) { return (gpointer)(uintptr_t)id; }
 static Window *find(gpointer id) { return windows ? g_hash_table_lookup(windows, id) : NULL; }
+
+// Optional startup diagnostics go to stderr. Never include URLs or bridge data.
+static void trace(gpointer id, const char *stage)
+{
+    Window *w = find(id);
+    if (w && w->trace_start)
+        g_printerr("FRAME GTK %" G_GUINT64_FORMAT " %s %.2f ms\n", (guint64)(uintptr_t)id, stage,
+                   (g_get_monotonic_time() - w->trace_start) / 1000.0);
+}
 
 static int emit(gpointer id, int event, const char *uri, const char *data)
 {
@@ -191,8 +201,10 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
         const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
         if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION)
             emit(id, FRAME_POPUP, uri, NULL);
-        else
+        else {
+            trace(id, "navigation");
             allow = uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
+        }
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
         allow = webkit_response_policy_decision_is_mime_type_supported(response);
@@ -217,9 +229,11 @@ static void load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer id
     const char *uri = webkit_web_view_get_uri(view);
     if (event == WEBKIT_LOAD_STARTED) w->committed = FALSE;
     if (event == WEBKIT_LOAD_COMMITTED) {
+        trace(id, "commit");
         w->committed = TRUE;
         emit(id, FRAME_LOADING, uri, NULL);
     } else if (event == WEBKIT_LOAD_FINISHED && w->committed) {
+        trace(id, "finished");
         w->committed = FALSE;
         emit(id, FRAME_LOADED, uri, NULL);
     }
@@ -260,6 +274,10 @@ static void message_received(WebKitUserContentManager *manager, WebKitJavascript
     // The managed protocol accepts <=512 UTF-16 code units. Reject embedded
     // NULs so truncation at the ABI cannot turn malformed input into JSON.
     if (size && size <= 2048 && g_utf8_validate(raw, (gssize)size, NULL)) {
+        if (w->trace_start) {
+            trace(id, "first-message");
+            w->trace_start = 0;
+        }
         char *message = g_strndup(raw, size);
         // WebKitGTK reports a value, not a sender frame. The managed side
         // requires a fresh token delivered only into the top-level context.
@@ -300,6 +318,7 @@ int frame_open(uint64_t number, const frame_options *options)
 {
     gpointer id = key(number);
     if (!windows || stopping || !id || find(id) || !options || !options->source || !options->title) return 0;
+    gint64 start = g_getenv("FRAME_TRACE_STARTUP") ? g_get_monotonic_time() : 0;
     WebKitUserContentManager *manager = webkit_user_content_manager_new();
     g_signal_connect(manager, "script-message-received::frame", G_CALLBACK(message_received), id);
     if (!webkit_user_content_manager_register_script_message_handler(manager, "frame")) {
@@ -329,6 +348,8 @@ int frame_open(uint64_t number, const frame_options *options)
     g_signal_connect(view, "run-file-chooser", G_CALLBACK(deny_file), id);
     g_signal_connect(view, "context-menu", G_CALLBACK(deny_menu), id);
     GtkWidget *window = create_window(id, options->title, view);
+    find(id)->trace_start = start;
+    trace(id, "created");
     GtkWindow *top = GTK_WINDOW(window);
     gtk_window_set_default_size(top, options->width, options->height);
     gtk_widget_set_size_request(window, options->min_width, options->min_height);
@@ -337,8 +358,12 @@ int frame_open(uint64_t number, const frame_options *options)
     if (options->positioned) gtk_window_move(top, options->x, options->y);
     else gtk_window_set_position(top, GTK_WIN_POS_CENTER);
     gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
-    gtk_widget_show_all(window);
+    // Start the initial navigation before mapping the top-level window.
+    // Otherwise the renderer may wait on an empty first frame.
+    gtk_widget_show(GTK_WIDGET(view));
     if (find(id)) webkit_web_view_load_uri(view, options->source);
+    if (find(id)) gtk_widget_show_all(window);
+    trace(id, "mapped");
     return 1;
 }
 

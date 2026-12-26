@@ -9,6 +9,8 @@ xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background > runtime
 
 The first launch uses a fresh home and measures the UI loop at startup, then deliberately holds it idle for the no-window sample. Use open_ms for that first window. Only launches 1 and 2 start a window immediately and give a warm process-to-interaction time. A fresh profile does not flush the OS page cache. The first ping from the loaded local asset marks interaction. Interop times are 100 intervals between consecutive native handlers in a chain of 101 sequential ping/reply calls, including JS promise scheduling. A close is measured through the native Closed callback. Settled samples follow a one-second grace period and an idle interval. Look at trends over additional cycles before treating growth as a leak.
 
+Set `FRAME_TRACE_STARTUP=1` on Linux to log native creation, mapping, navigation, commit, load completion and first message timings to stderr. Leave it unset for paired comparisons.
+
 The distribution probe sums per-file gzip and raw bytes. The engine category includes FRAME plus the managed and RID-specific native provider and loader. Total also includes the apphost, sample, assets, metadata and symbols. The framework-dependent test excludes the shared .NET runtime, installed WebView and Git. Consumer archives include a self-contained runtime. ATLAS also carries Git.
 
 ## Application comparisons

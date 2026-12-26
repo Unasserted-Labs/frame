@@ -78,7 +78,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           dotnet publish samples/Background -c Release -r linux-x64 --self-contained false -o artifacts/runtime
-          xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background | tee artifacts/runtime.ndjson
+          FRAME_TRACE_STARTUP=1 xvfb-run -a python3 benchmarks/runtime.py artifacts/runtime/Background | tee artifacts/runtime.ndjson
         shell: bash
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
