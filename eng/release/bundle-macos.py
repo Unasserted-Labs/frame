@@ -31,6 +31,27 @@ def sign_code(identity, target, *options):
         run(*command)
 
 
+def stage_publish(source, contents, executable):
+    # codesign treats every ordinary file in MacOS as nested native code.
+    # Keep the paths expected by the apphost and by managed assembly probing
+    # using only relative links within the bundle. Either directory may be
+    # the base directory after the runtime resolves the entry assembly.
+    resources = contents / "Resources"
+    binaries = contents / "MacOS"
+    binaries.mkdir(parents=True)
+    shutil.copytree(source, resources, ignore=shutil.ignore_patterns("*.pdb"))
+    for item in sorted(resources.iterdir()):
+        native = binaries / item.name
+        if item.is_file() and (item.name in (executable, "createdump", "frame_tray") or item.suffix == ".dylib"):
+            item.rename(native)
+            item.symlink_to(Path("../MacOS") / item.name)
+            if item.name == "frame_tray":
+                native.chmod(0o755)
+        else:
+            native.symlink_to(Path("../Resources") / item.name, target_is_directory=item.is_dir())
+    return binaries
+
+
 def bundle(args):
     source = args.publish.resolve(strict=True)
     target = args.app.absolute()
@@ -51,8 +72,7 @@ def bundle(args):
         temp = Path(workspace)
         app = temp / target.name
         contents = app / "Contents"
-        binaries = contents / "MacOS"
-        shutil.copytree(source, binaries, ignore=shutil.ignore_patterns("*.pdb"))
+        binaries = stage_publish(source, contents, args.exe)
         metadata = dict(CFBundleExecutable=args.exe, CFBundleIdentifier=args.id, CFBundleName=app.stem,
                         CFBundlePackageType="APPL", CFBundleVersion=args.version,
                         CFBundleShortVersionString=args.version, CFBundleInfoDictionaryVersion="6.0",
@@ -60,10 +80,8 @@ def bundle(args):
         (contents / "Info.plist").write_bytes(plistlib.dumps(metadata))
         entitlements = temp / "runtime.plist"
         entitlements.write_bytes(plistlib.dumps({"com.apple.security.cs.allow-jit": True}))
-        for file in sorted(binaries.rglob("*")):
-            if file.is_file() and (file.suffix == ".dylib" or file.name in ("frame_tray", "createdump")):
-                if file.name == "frame_tray":
-                    file.chmod(0o755)
+        for file in sorted(binaries.iterdir()):
+            if not file.is_symlink() and file.name != args.exe:
                 sign_code(args.identity, file)
         sign_code(args.identity, app, "--entitlements", entitlements)
         run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)

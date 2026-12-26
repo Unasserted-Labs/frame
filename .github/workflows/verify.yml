@@ -121,9 +121,14 @@ jobs:
         run: |
           dotnet publish samples/Minimal -c Release -r osx-arm64 --self-contained true -o artifacts/mac
           python3 eng/release/bundle-macos.py artifacts/mac artifacts/FrameDemo.app --id org.frame.demo --version 1.0.0 --exe Minimal
-          test -x artifacts/FrameDemo.app/Contents/MacOS/frame_tray
-          artifacts/FrameDemo.app/Contents/MacOS/Minimal --smoke --check-bundle
-          artifacts/FrameDemo.app/Contents/MacOS/Minimal --smoke --check-bundle
+          mv artifacts/FrameDemo.app "$RUNNER_TEMP/FRAME Demo.app"
+          bundle="$RUNNER_TEMP/FRAME Demo.app/Contents"
+          test -x "$bundle/MacOS/frame_tray"
+          test -L "$bundle/MacOS/Minimal.dll"
+          test -f "$bundle/Resources/Minimal.dll"
+          test -f "$bundle/Resources/index.html"
+          "$bundle/MacOS/Minimal" --smoke --check-bundle
+          "$bundle/MacOS/Minimal" --smoke --check-bundle
       - name: Measure startup, interop and resource release
         if: runner.os == 'Linux'
         run: |

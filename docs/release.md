@@ -42,6 +42,8 @@ python3 "$FRAME/eng/release/bundle-macos.py" ../published ../MyApp.app \
 
 Set `FRAME` to the repository root. The default signature is ad hoc, for local testing. The example sets a macOS 15 minimum. Choose the oldest version you actually support with `--minimum-system`. Use `osx-x64` and a separate directory for Intel. Verify the target CPU, the minimum OS and [runtime requirements](https://learn.microsoft.com/dotnet/core/deploying/macos).
 
+The helper puts native executables and libraries in `Contents/MacOS` and managed assemblies, configuration and web content in `Contents/Resources`. [Relative links inside the bundle](https://developer.apple.com/documentation/xcode/embedding-nonstandard-code-structures-in-a-bundle) preserve .NET lookup paths after installation. Preserve those links when copying or archiving the app. For a local HTML entry point, resolve its link before opening the window so WKWebView can read adjacent assets. See [Minimal](../samples/Minimal/Program.cs).
+
 To produce a Developer ID build for distribution outside the App Store, use a new destination and add `--identity "Developer ID Application: Your Organization (TEAMID)"`. The helper signs embedded binaries before the bundle, enables the hardened runtime for that identity and allows .NET JIT compilation. To submit to Apple, also pass `--notary-profile PROFILE` using a previously configured notarytool keychain profile. This explicit option sends a zip to Apple, waits, staples the ticket to the app and validates it. Archive the stapled app for distribution. See [Apple's notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
 ## Before a customer release
