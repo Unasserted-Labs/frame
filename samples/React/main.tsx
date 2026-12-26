@@ -1,15 +1,7 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { onDesktopReady } from "./desktop";
 import "./style.css";
-
-declare global {
-  interface Window {
-    frameDesktop?: {
-      readonly ready: boolean;
-      call(command: "ping" | "chooseFolder" | "mounted" | "openWorkspace" | "dismiss"): Promise<string | null>;
-    };
-  }
-}
 
 function FolderPicker() {
   const [connected, setConnected] = useState(false);
@@ -17,15 +9,12 @@ function FolderPicker() {
   const [path, setPath] = useState("");
 
   useEffect(() => {
-    // React can mount on either side of FRAME's document-ready event.
     async function connect() {
       if (await window.frameDesktop?.call("ping") !== "pong") return;
       await window.frameDesktop?.call("mounted");
       setConnected(true);
     }
-    if (window.frameDesktop?.ready) void connect();
-    else window.addEventListener("frame-ready", connect, { once: true });
-    return () => window.removeEventListener("frame-ready", connect);
+    return onDesktopReady(connect);
   }, []);
 
   async function choose() {

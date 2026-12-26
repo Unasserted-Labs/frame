@@ -79,7 +79,7 @@ internal static class Program
             {
                 var options = new WindowOptions("FRAME shortcuts", new Uri(origin, "/flyout.html"), 360, 240)
                 {
-                    FlyoutAnchor = (icon.Left, icon.Top, icon.Right, icon.Bottom)
+                    FlyoutAnchor = icon.Bounds
                 };
                 ui.ToggleFlyout("shortcuts", options, view =>
                 {

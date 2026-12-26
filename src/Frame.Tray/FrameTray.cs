@@ -3,9 +3,12 @@ using System.Diagnostics;
 
 namespace Frame;
 
+/// <summary>One public menu label and a synchronous command. Post any UI work to its dispatcher.</summary>
 public sealed record TrayMenuItem(string Label, Action Invoke)
 {
+    /// <summary>Optional first-item activation override when no Windows flyout handles the gesture.</summary>
     public Action? OnPrimaryClick { get; init; }
+    /// <summary>Read the current check state before showing a Windows context menu.</summary>
     public Func<bool>? IsChecked { get; init; }
 
     /// <summary>
@@ -22,7 +25,11 @@ public sealed record TrayMenuItem(string Label, Action Invoke)
 }
 
 /// <summary>Bounds of the notification icon in signed screen pixels.</summary>
-public readonly record struct TrayAnchor(int Left, int Top, int Right, int Bottom);
+public readonly record struct TrayAnchor(int Left, int Top, int Right, int Bottom)
+{
+    /// <summary>Pass these coordinates directly to WindowOptions.FlyoutAnchor for web content.</summary>
+    public (int Left, int Top, int Right, int Bottom) Bounds => (Left, Top, Right, Bottom);
+}
 
 /// <summary>
 /// A Windows status flyout with one to three buttons. Each button uses only Label and Invoke.
@@ -120,6 +127,7 @@ public abstract class FrameTray : IDisposable
         catch (Exception ex) { Trace.TraceError("Tray command failed ({0}).", ex.GetType().Name); }
     }
 
+    /// <summary>Whether the OS has registered or embedded the tray item. Linux embedding is asynchronous.</summary>
     public abstract bool IsVisible { get; }
 
     /// <summary>
@@ -159,6 +167,7 @@ public abstract class FrameTray : IDisposable
     private protected abstract bool Notify(string message);
     private protected abstract void Stop();
 
+    /// <summary>Remove the icon, dismiss any flyout and stop the platform tray loop.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) == 0) Stop();

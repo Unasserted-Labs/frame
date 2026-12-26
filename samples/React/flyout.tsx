@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { onDesktopReady } from "./desktop";
 import "./style.css";
 
 function Shortcuts() {
@@ -8,9 +9,7 @@ function Shortcuts() {
     async function mounted() {
       setReady(await window.frameDesktop?.call("mounted") === "ok");
     }
-    if (window.frameDesktop?.ready) void mounted();
-    else window.addEventListener("frame-ready", mounted, { once: true });
-    return () => window.removeEventListener("frame-ready", mounted);
+    return onDesktopReady(mounted);
   }, []);
 
   return (

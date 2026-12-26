@@ -17,43 +17,6 @@ internal sealed partial class WindowsTray
     private long suppressUntil;
     private int fontDpi;
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct IconId { public int Size; public nint Window; public uint Id; public Guid Guid; }
-    [StructLayout(LayoutKind.Sequential)]
-    struct MonitorInfo { public int Size; public TrayAnchor Bounds, Work; public uint Flags; }
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct WindowClass
-    {
-        public int Size;
-        public uint Style;
-        public nint Procedure;
-        public int ClassExtra, WindowExtra;
-        public nint Instance, Image, Cursor, Background, Menu;
-        public string Name;
-        public nint SmallImage;
-    }
-
-    [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(in IconId id, out TrayAnchor rect);
-    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern nint GetModuleHandleW(string? module);
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern ushort RegisterClassExW(in WindowClass wc);
-    [DllImport("user32")] static extern nint LoadCursorW(nint module, nint name);
-    [DllImport("user32")] static extern nint DefWindowProcW(nint hwnd, uint message, nint w, nint l);
-    [DllImport("user32")] static extern bool CalculatePopupWindowPosition(in Point point, in Size size, uint flags, in TrayAnchor exclude, out TrayAnchor rect);
-    [DllImport("user32")] static extern nint MonitorFromPoint(Point point, uint flags);
-    [DllImport("user32")] static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
-    [DllImport("user32")] static extern uint GetDpiForWindow(nint hwnd);
-    [DllImport("user32")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32")] static extern nint GetForegroundWindow();
-    [DllImport("user32")] static extern nint GetFocus();
-    [DllImport("user32")] static extern nint SetFocus(nint hwnd);
-    [DllImport("user32")] static extern uint GetDoubleClickTime();
-    [DllImport("user32")] static extern bool IsDialogMessageW(nint hwnd, ref Msg msg);
-    [DllImport("user32")] static extern nint SendMessageW(nint hwnd, uint msg, nint w, nint l);
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool SetWindowTextW(nint hwnd, string text);
-    [DllImport("user32")] static extern bool RedrawWindow(nint hwnd, nint rect, nint region, uint flags);
-    [DllImport("gdi32", CharSet = CharSet.Unicode)] static extern nint CreateFontW(int height, int width, int escapement, int orientation, int weight, uint italic, uint underline, uint strikeout, uint charset, uint outPrecision, uint clipPrecision, uint quality, uint pitch, string face);
-    [DllImport("gdi32")] static extern bool DeleteObject(nint obj);
-
     // All instances share one window class. Only an individual popup is subclassed
     // with the managed callback, rooted until it is destroyed in Pump's finally.
     private static readonly Lazy<nint> Module = new(() =>
