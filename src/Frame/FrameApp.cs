@@ -54,6 +54,7 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
             return existing;
         }
         backend.Require(windows.Count == 0 ? Features.Windows : Features.Windows | Features.MultipleWindows);
+        if (options.Panel != null) backend.Require(Features.StatusPanels);
         var window = new FrameWindow(this, backend.Create(options), options, () => windows.Remove(id));
         windows.Add(id, window);
         try
@@ -63,6 +64,14 @@ public sealed class FrameApp(IDesktopBackend backend, bool background = false)
             return window;
         }
         catch { window.Detach(); throw; }
+    }
+
+    /// <summary>Evict dismissed views on a security boundary or under memory pressure.</summary>
+    public void ReleaseRetainedWindows()
+    {
+        VerifyAccess();
+        foreach (var window in windows.Values.ToArray())
+            if (!window.IsClosed && window.IsRetained) window.Close();
     }
 
     public void Notify(string title, string message)
@@ -103,6 +112,7 @@ public sealed partial class FrameWindow
         this.options = options;
         this.remove = remove;
         native.Closed += Detach;
+        native.CloseRequested += RequestClose;
         native.Navigating += Navigate;
         native.Loading += Loading;
         native.Loaded += Loaded;
@@ -115,7 +125,9 @@ public sealed partial class FrameWindow
     {
         if (IsClosed) return;
         IsClosed = true;
+        CancelExpiry();
         native.Closed -= Detach;
+        native.CloseRequested -= RequestClose;
         native.Navigating -= Navigate;
         native.Loading -= Loading;
         native.Loaded -= Loaded;
@@ -136,10 +148,10 @@ public sealed partial class FrameWindow
             return native;
         }
     }
-    public void Show() => Handle.Show();
+    public void Show() { Restore(); Handle.Show(); }
     public void Hide() => Handle.Hide();
     public void Minimize() => Handle.Minimize();
-    public void Focus() => Handle.Focus();
+    public void Focus() { Restore(); Handle.Focus(); }
     public void Resize(int width, int height) => Handle.Resize(width, height);
     public void Close() => Handle.Close();
 }

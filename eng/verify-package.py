@@ -24,5 +24,10 @@ with tempfile.TemporaryDirectory() as temp:
     </configuration>""")
     subprocess.run(['dotnet', 'publish', '-c', 'Release', '-m:1', '-o', str(here / 'app')],
                    cwd=sample, env=env, check=True)
+    graph = (here / 'app/PackageConsumer.deps.json').read_text()
+    if 'photino' in graph.lower() or any('photino' in f.name.lower() for f in (here / 'app').rglob('*')):
+        sys.exit('Retired provider found in production publish')
+    if not list((here / 'app').rglob('*frame_host.*')):
+        sys.exit('Native host missing from production publish')
     exe = 'PackageConsumer.exe' if os.name == 'nt' else 'PackageConsumer'
     subprocess.run([str(here / 'app' / exe)], cwd=here, env=env, check=True, timeout=45)

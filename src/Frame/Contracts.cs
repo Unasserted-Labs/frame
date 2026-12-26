@@ -4,14 +4,22 @@ namespace Frame;
 public enum Features
 {
     None = 0, Windows = 1, Dialogs = 2, Notifications = 4,
-    MultipleWindows = 8, DocumentMessages = 16
+    MultipleWindows = 8, DocumentMessages = 16, StatusPanels = 32
 }
 
-public enum CloseBehavior { Destroy, Hide }
+public enum CloseBehavior { Destroy, Hide, Suspend, Adaptive }
 public enum Picker { Folder, File }
+
+public sealed record StatusPanel(string Text, string Button, Action Invoke);
 
 public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, int Height = 720)
 {
+    /// <summary>A native text panel with a single action. No WebView is created.</summary>
+    public static WindowOptions ForPanel(string title, StatusPanel panel) =>
+        new(title, new Uri("about:blank")) { Panel = panel ?? throw new ArgumentNullException(nameof(panel)) };
+
+    public StatusPanel? Panel { get; private init; }
+    public TimeSpan Retention { get; init; } = TimeSpan.FromSeconds(5);
     public int MinWidth { get; init; } = 320;
     public int MinHeight { get; init; } = 240;
     public (int X, int Y)? Position { get; init; }
@@ -27,6 +35,17 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
         ArgumentException.ThrowIfNullOrWhiteSpace(Title);
         if (Width < MinWidth || Height < MinHeight || MinWidth < 1 || MinHeight < 1)
             throw new ArgumentOutOfRangeException(nameof(Width), "Invalid window bounds.");
+        if (!Enum.IsDefined(OnClose)) throw new ArgumentOutOfRangeException(nameof(OnClose));
+        if (OnClose == CloseBehavior.Adaptive && (Retention <= TimeSpan.Zero || Retention > TimeSpan.FromDays(1)))
+            throw new ArgumentOutOfRangeException(nameof(Retention));
+        if (Panel != null)
+        {
+            ArgumentNullException.ThrowIfNull(Panel.Invoke);
+            ArgumentException.ThrowIfNullOrWhiteSpace(Panel.Button);
+            ArgumentNullException.ThrowIfNull(Panel.Text);
+            if (Source.AbsoluteUri != "about:blank") throw new ArgumentException("Panels have no document.");
+            return;
+        }
         if (!Source.IsAbsoluteUri || Source.UserInfo.Length != 0 ||
             !(Source.IsFile && Source.Host.Length == 0 ||
               Source.Scheme == Uri.UriSchemeHttp && Source.Host == "127.0.0.1"))
@@ -54,6 +73,9 @@ public interface INativeWindow
     event Action<Uri>? Popup;
     event Action<Uri, string>? Message;
     event Action? Closed;
+    event Func<bool>? CloseRequested { add { } remove { } }
+    void Suspend() { }
+    void Resume() { }
     void Show();
     void Hide();
     void Minimize();

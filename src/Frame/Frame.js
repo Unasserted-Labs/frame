@@ -1,7 +1,24 @@
 // Load before the application entry point. The host delivers a fresh challenge on document load.
 (() => {
-  const channel = window.external;
-  if (self !== top || !channel?.receiveMessage || !channel.sendMessage) return;
+  if (self !== top) return;
+  const edge = window.chrome?.webview;
+  const kit = window.webkit?.messageHandlers?.frame;
+  if (!edge && !kit) return;
+  const channel = {
+    sendMessage(raw) {
+      if (edge) edge.postMessage(raw);
+      else kit.postMessage(raw);
+    },
+    receiveMessage(receive) {
+      if (edge) {
+        edge.addEventListener("message", e => receive(e.data));
+      } else {
+        Object.defineProperty(window, "__frameReceive", {
+          value: receive
+        });
+      }
+    }
+  };
   let token, id = 0, pending;
   channel.receiveMessage(raw => {
     let reply;

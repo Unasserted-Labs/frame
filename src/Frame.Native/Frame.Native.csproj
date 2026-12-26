@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>FRAME platform window and WebView bindings</Description>
+    <NativeRid>$(NETCoreSdkRuntimeIdentifier)</NativeRid>
+    <NativeFile Condition="$([MSBuild]::IsOSPlatform('Windows'))">frame_host.dll</NativeFile>
+    <NativeFile Condition="$([MSBuild]::IsOSPlatform('Linux'))">libframe_host.so</NativeFile>
+    <NativeFile Condition="$([MSBuild]::IsOSPlatform('OSX'))">libframe_host.dylib</NativeFile>
+    <NativeDir>$(MSBuildProjectDirectory)/obj/native/$(Configuration)/$(NativeRid)</NativeDir>
+    <WebViewSDK>1.0.3537.50</WebViewSDK>
+    <Python Condition="'$(Python)' == ''">python3</Python>
+    <Python Condition="$([MSBuild]::IsOSPlatform('Windows'))">python</Python>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Frame/Frame.csproj" />
+    <InternalsVisibleTo Include="Frame.Desktop" />
+    <InternalsVisibleTo Include="Frame.Tests" />
+    <PackageDownload Include="Microsoft.Web.WebView2" Version="[$(WebViewSDK)]" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+    <None Include="$(NativeDir)/$(NativeFile)" Link="$(NativeFile)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/$(NativeRid)/native/"
+          Condition="'$(SkipFrameNative)' != 'true'" />
+    <NativeSource Include="../../native/*;../../eng/native.py;$(MSBuildProjectFullPath)" />
+  </ItemGroup>
+  <Target Name="BuildNativeHost" BeforeTargets="PrepareForBuild" Condition="'$(SkipFrameNative)' != 'true'"
+          Inputs="@(NativeSource)" Outputs="$(NativeDir)/$(NativeFile)">
+    <Error Condition="'$(NativeFile)' == '' Or ('$(RuntimeIdentifier)' != '' And '$(RuntimeIdentifier)' != '$(NativeRid)')"
+           Text="Build FRAME on the target operating system and architecture." />
+    <MakeDir Directories="$(NativeDir)" />
+    <Exec Command="&quot;$(Python)&quot; ../../eng/native.py &quot;$(NativeDir)/$(NativeFile)&quot; &quot;$(NuGetPackageRoot)microsoft.web.webview2/$(WebViewSDK)&quot;" />
+  </Target>
+</Project>

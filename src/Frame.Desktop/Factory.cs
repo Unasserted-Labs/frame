@@ -8,7 +8,7 @@ public static class FrameDesktop
 #if FRAME_PROBE
         IDesktopBackend provider = new Probe();
 #else
-        IDesktopBackend provider = new SystemWebView(name, notifications);
+        IDesktopBackend provider = new NativeBackend(name, notifications);
 #endif
         return new FrameApp(provider, background);
     }

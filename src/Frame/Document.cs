@@ -31,7 +31,7 @@ public sealed partial class FrameWindow
         ObjectDisposedException.ThrowIf(IsClosed, this);
         ArgumentNullException.ThrowIfNull(handler);
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
-        if (!app.Features.HasFlag(Features.DocumentMessages)) throw new NotSupportedException();
+        if (options.Panel != null || !app.Features.HasFlag(Features.DocumentMessages)) throw new NotSupportedException();
         if (command.Length > 64 || !command.All(char.IsAsciiLetterOrDigit))
             throw new ArgumentException("Use short alphanumeric command names.", nameof(command));
         commands.Add(command, handler);

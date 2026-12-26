@@ -1,0 +1,127 @@
+using System.Runtime.InteropServices;
+
+namespace Frame;
+
+internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOptions options) : INativeWindow
+{
+    private bool opened, closed;
+    private long generation;
+    public event Func<Uri, bool>? Navigating;
+    public event Action<Uri>? Loading;
+    public event Action<Uri>? Loaded;
+    public event Action<Uri>? Popup;
+    public event Action<Uri, string>? Message;
+    public event Action? Closed;
+    public event Func<bool>? CloseRequested;
+
+    internal void Attach()
+    {
+        if (options.Panel is { } panel)
+        {
+            if (Host.Panel(id, options.Title, panel.Text, panel.Button) == 0)
+                throw new InvalidOperationException("Could not show the native status panel.");
+            return;
+        }
+        var pos = options.Position.GetValueOrDefault();
+        HostOptions args = new()
+        {
+            Width = options.Width, Height = options.Height, MinWidth = options.MinWidth,
+            MinHeight = options.MinHeight, X = pos.X, Y = pos.Y,
+            Positioned = options.Position.HasValue ? 1 : 0, Borderless = options.Borderless ? 1 : 0
+        };
+        try
+        {
+            args.Title = Marshal.StringToCoTaskMemUTF8(options.Title);
+            args.Source = Marshal.StringToCoTaskMemUTF8(options.Source.AbsoluteUri);
+            args.Icon = Marshal.StringToCoTaskMemUTF8(options.Icon);
+            args.UserAgent = Marshal.StringToCoTaskMemUTF8(options.UserAgent);
+            if (Host.Open(id, in args) == 0)
+                throw new InvalidOperationException("Could not attach the system WebView.");
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(args.Title);
+            Marshal.FreeCoTaskMem(args.Source);
+            Marshal.FreeCoTaskMem(args.Icon);
+            Marshal.FreeCoTaskMem(args.UserAgent);
+        }
+    }
+
+    internal void Destroyed()
+    {
+        closed = true;
+        generation++;
+        Closed?.Invoke();
+    }
+
+    internal int OnEvent(HostEvent kind, string? source, string? data)
+    {
+        if (closed) return 0;
+        if (kind == HostEvent.CloseRequest) return CloseRequested?.Invoke() == false ? 0 : 1;
+        if (kind == HostEvent.PanelAction && options.Panel is { } panel)
+            return backend.Post(() => { if (!closed) panel.Invoke(); }) ? 1 : 0;
+        if (kind is HostEvent.Hidden or HostEvent.Shown) return 1;
+        if (options.Panel != null || !Uri.TryCreate(source, UriKind.Absolute, out var uri)) return 0;
+        switch (kind)
+        {
+            case HostEvent.Navigating:
+                generation++;
+                try { return Navigating?.Invoke(uri) == true ? 1 : 0; }
+                catch (Exception) { return 0; }
+            case HostEvent.Loading:
+                generation++;
+                Loading?.Invoke(uri);
+                break;
+            case HostEvent.Loaded:
+                Loaded?.Invoke(uri);
+                break;
+            case HostEvent.Popup:
+                Popup?.Invoke(uri);
+                break;
+            case HostEvent.Message when data is { Length: > 0 and <= 512 }:
+                // A command may show a modal picker. Leave WebView's callback first.
+                var expected = generation;
+                return backend.Post(() =>
+                {
+                    if (!closed && generation == expected) Message?.Invoke(uri, data);
+                }) ? 1 : 0;
+            default: return 0;
+        }
+        return 1;
+    }
+
+    private void Execute(Command command, int a = 0, int b = 0, string? data = null)
+    {
+        ObjectDisposedException.ThrowIf(closed, this);
+        if (Host.Execute(id, command, a, b, data) == 0)
+            throw new InvalidOperationException($"Platform could not perform {command}.");
+    }
+
+    public void Show()
+    {
+        if (opened) Execute(Command.Show);
+        else { opened = true; backend.Open(id, this); }
+    }
+
+    public void Hide() => Execute(Command.Hide);
+    public void Minimize() => Execute(Command.Minimize);
+    public void Focus() => Execute(Command.Focus);
+    public void Resize(int width, int height) => Execute(Command.Resize, width, height);
+    public void Close() => Execute(Command.Close);
+    public void Send(string message) => Execute(Command.Send, data: message);
+    public void SetZoom(int percent) => Execute(Command.Zoom, percent);
+    public void FullScreen(bool enabled) => Execute(Command.FullScreen, enabled ? 1 : 0);
+    public void Suspend() => Host.Execute(id, Command.Suspend, 0, 0, null);
+    public void Resume() => Host.Execute(id, Command.Resume, 0, 0, null);
+
+    public string? Choose(Picker type)
+    {
+        var result = Host.Choose(id, type switch
+        {
+            Picker.Folder => 1, Picker.File => 0, _ => throw new ArgumentOutOfRangeException(nameof(type))
+        });
+        if (result == 0) return null;
+        try { return Marshal.PtrToStringUTF8(result); }
+        finally { Host.Free(result); }
+    }
+}
