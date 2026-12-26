@@ -36,6 +36,16 @@ static BOOL localURL(NSURL *url, NSURL *source) {
         (!source || (!source.isFileURL && port == (source.port ? source.port.integerValue : 80)));
 }
 
+// An exact link or location.href repeat invokes policy but never commits.
+// A reload of the same URL must still start a new document lifetime.
+static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
+    NSURL *url = action.request.URL;
+    NSString *method = action.request.HTTPMethod;
+    return url.fragment != nil && [url.absoluteString isEqualToString:view.URL.absoluteString] &&
+        (action.navigationType == WKNavigationTypeLinkActivated || action.navigationType == WKNavigationTypeOther) &&
+        ([method isEqualToString:@"GET"] || (!method && url.isFileURL));
+}
+
 // A borderless NSWindow normally refuses keyboard focus.
 @interface FRWindow : NSWindow
 @end
@@ -135,10 +145,11 @@ static BOOL localURL(NSURL *url, NSURL *source) {
     if (self.live) emit(_key, FRAME_PANEL_ACTION, nil, nil);
 }
 
-- (BOOL)authorize:(NSURL *)url {
+- (BOOL)authorize:(NSURL *)url repeatedAnchor:(BOOL)repeat {
+    int event = repeat ? FRAME_CHECK_DOCUMENT : FRAME_NAVIGATING;
     BOOL allowed = self.live && localURL(url, _source) &&
-        emit(_key, FRAME_NAVIGATING, url, nil) == 1 && self.live;
-    _approved = allowed ? url : nil;
+        emit(_key, event, url, nil) == 1 && self.live;
+    if (!repeat) _approved = allowed ? url : nil;
     return allowed;
 }
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -150,7 +161,8 @@ static BOOL localURL(NSURL *url, NSURL *source) {
             if (!action.targetFrame) {
                 if (_ready && action.navigationType == WKNavigationTypeLinkActivated && target)
                     emit(_key, FRAME_POPUP, target, nil);
-            } else if (action.targetFrame.mainFrame && [self authorize:target]) {
+            } else if (action.targetFrame.mainFrame &&
+                       [self authorize:target repeatedAnchor:_ready && repeatsAnchor(view, action)]) {
                 policy = WKNavigationActionPolicyAllow;
             }
         }
@@ -168,7 +180,7 @@ static BOOL localURL(NSURL *url, NSURL *source) {
             ((NSHTTPURLResponse *)response.response).statusCode >= 400;
         // Redirects may have a different final URL. Authorize before commit.
         if (self.live && response.forMainFrame && response.canShowMIMEType && !httpError &&
-            localURL(url, _source) && ([url isEqual:_approved] || [self authorize:url]))
+            localURL(url, _source) && ([url isEqual:_approved] || [self authorize:url repeatedAnchor:NO]))
             policy = WKNavigationResponsePolicyAllow;
         else if (response.forMainFrame) {
             failed = _approved != nil && (httpError || !response.canShowMIMEType);

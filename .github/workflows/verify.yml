@@ -65,13 +65,14 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Policy
           "${run[@]}" dotnet run -c Release --no-build --project samples/Compact -- --smoke
-      - name: Recover from HTTP 503 and exercise concurrent typed commands
+      - name: Recover retained views and exercise typed commands, events and session quit
         shell: bash
         run: |
           run=()
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --session
       - name: Isolate WebView2 renderer exits and profile creation failures
         if: runner.os == 'Windows'
         run: |
@@ -215,7 +216,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: bfa0555f2e63db132bab7077cc2396409b5ce344
+          ref: 14c139e3504de6373ec2689e2b8e123b6bedfebd
           path: artifacts/control
       - uses: actions/setup-dotnet@v4
         with:

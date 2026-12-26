@@ -4,6 +4,25 @@ public class ClosingTests
 {
     private static readonly WindowOptions Page = new("Notes", new("http://127.0.0.1:5123/"));
 
+    [Fact]
+    public void StateChangeDuringQuitRequiresAnotherDecision()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            int checks = 0;
+            var window = ui.Open("task", Page);
+            window.Closing += (_, _) =>
+            {
+                if (++checks == 1) ui.InvalidateQuit();
+            };
+            ui.Exit();
+            Assert.Equal(0, backend.Stops);
+            backend.UserQuit();
+            Assert.Equal(1, backend.Stops);
+        });
+    }
+
     [Theory]
     [InlineData(CloseBehavior.Destroy)]
     [InlineData(CloseBehavior.Hide)]

@@ -6,6 +6,44 @@ public class DocumentTests
 {
     private static readonly Uri Page = new("http://127.0.0.1:8080/");
 
+    [Fact]
+    public void RepeatedAnchorCheckEnforcesPolicyWithoutStartingNavigation()
+    {
+        var native = new NativeWindow(new NativeBackend("Test", false), 1, new("Demo", Page));
+        var navigations = 0;
+        native.Navigating += _ => { navigations++; return true; };
+        var anchor = new Uri(Page, "#section").AbsoluteUri;
+        Assert.Equal(1, native.OnEvent(HostEvent.CheckDocument, anchor, null));
+        Assert.Equal(0, native.OnEvent(HostEvent.CheckDocument, new Uri(Page, "/denied#section").AbsoluteUri, null));
+        Assert.Equal(0, navigations);
+        Assert.Equal(1, native.OnEvent(HostEvent.Navigating, anchor, null));
+        Assert.Equal(1, navigations);
+    }
+
+    [Fact]
+    public void ReloadOfTheSameAnchorBlocksMessagesAndReplacesTheChallenge()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var calls = 0;
+            ui.Open("test", new("Demo", Page), w => w.Bind("read", () => (++calls).ToString()));
+            var native = Assert.Single(backend.Windows);
+            var anchor = new Uri(Page, "#section");
+            native.Load(anchor);
+            var old = Request(native);
+            Assert.True(native.Navigate(anchor));
+            native.Receive(anchor, old);
+            native.Commit(anchor);
+            native.Receive(anchor, old);
+            native.Finish(anchor);
+            native.Receive(anchor, old);
+            Assert.Equal(0, calls);
+            native.Receive(anchor, Request(native));
+            Assert.Equal(1, calls);
+        });
+    }
+
     [Theory]
     [InlineData("http://127.0.0.1:8888/")]
     [InlineData("http://127.0.0.1:8080/api/private")]

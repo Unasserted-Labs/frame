@@ -42,3 +42,13 @@ ui.Post(() =>
 FRAME ignores nested close and quit requests during a decision. If a handler throws, FRAME cancels the request and records the exception type through .NET tracing. Use `Closed` for cleanup after destruction.
 
 The cancellation token passed to `Run`, loss of a desktop session owner and unhandled window failure are forced shutdown paths. Retention expiry and `ReleaseRetainedWindows()` can reclaim a dismissed view without another prompt. Protect a dirty view at dismissal and keep recoverable drafts outside the browser process. The hooks cannot prevent forced termination by the operating system.
+
+## Multiple renderer processes
+
+Use `DesktopSession` when the tray belongs to a separate owner process. Start it with a nonblocking stop callback. In each renderer, read the private launch line, open the window, then call `DesktopSession.WatchOwner(ui, window)` once on the dispatcher. Keep the owner and its renderers on the same version.
+
+The built-in tray Quit command, Command-Q in a watched renderer, and `ui.Exit()` in that renderer all request a session quit. Use `window.Close()` to close only one window. A custom owner command can await `session.RequestQuitAsync()`. A true result means the owner invoked its stop callback. The owner should then dispose the session as part of shutdown.
+
+Each renderer runs its normal `Quitting` and `Closing` checks. All must agree within five seconds. A missing watcher, a timeout, a veto or a change of participants cancels the request. The owner checks that approvals are still current without running the handlers twice. Opening a window invalidates a prior vote automatically. Call `ui.InvalidateQuit()` on the dispatcher if application state changes while peers are deciding. A final approval is a commitment to shut down. Keep recoverable state outside the view.
+
+For asynchronous confirmation, cancel synchronously, finish the work and post `ui.Exit` when ready to recheck. The session coalesces concurrent owner calls and remembers a renderer retry during a veto. FRAME supplies no confirmation dialog or save policy. Forced disposal and loss of the owner's input stream still bypass consent.

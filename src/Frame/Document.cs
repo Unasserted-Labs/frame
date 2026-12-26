@@ -26,7 +26,7 @@ public sealed partial class FrameWindow
         ObjectDisposedException.ThrowIf(IsClosed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
         if (options.Panel != null || !app.Features.HasFlag(Features.DocumentMessages)) throw new NotSupportedException();
-        if (command.Length > BridgeProtocol.MaxCommandLength || !command.All(char.IsAsciiLetterOrDigit))
+        if (!BridgeProtocol.ValidName(command))
             throw new ArgumentException("Use short alphanumeric command names.", nameof(command));
         commands.Add(command, handler);
     }
@@ -78,13 +78,14 @@ public sealed partial class FrameWindow
         committed = false;
         if (!Allowed(target)) return;
         document = target;
-        if (commands.Count != 0)
+        if (commands.Count != 0 || options.EnableEvents)
         {
             // Linux identifies the top page, even when an iframe posts. Issue the challenge
             // only to the top-level JS context. Never allow frames in a privileged document.
             lastRequest = 0;
             token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            native.Send(BridgeProtocol.Challenge(token));
+            eventChannel = Guid.NewGuid();
+            native.Send(BridgeProtocol.Challenge(token, eventChannel));
         }
         Ready?.Invoke();
     }

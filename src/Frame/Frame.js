@@ -20,23 +20,66 @@
     }
   };
   const pending = new Map();
-  let token, id = 0;
+  const listeners = new Map();
+  let token, eventChannel, id = 0;
 
   function error(code) {
     return Object.assign(new Error('FRAME: ' + code), { name: 'FrameError', code });
   }
 
   function invalidate() {
-    token = undefined;
+    token = eventChannel = undefined;
+    for (const group of listeners.values()) group.clear();
+    listeners.clear();
     for (const task of pending.values()) task.finish('cancelled');
   }
 
+  function validName(name) {
+    return typeof name === 'string' && /^[A-Za-z0-9]{1,64}$/.test(name);
+  }
+
+  function on(name, listener) {
+    if (!validName(name) || typeof listener !== 'function') throw new TypeError('Invalid FRAME subscription');
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    const group = listeners.get(name);
+    // Registering the same listener twice creates independent subscriptions.
+    const callback = value => listener(value);
+    group.add(callback);
+    return () => {
+      if (group.delete(callback) && !group.size) listeners.delete(name);
+    };
+  }
+
+  function report(error) {
+    if (window.reportError) window.reportError(error);
+    else console.error(error);
+  }
+
+  function emit({ event, value }) {
+    const group = listeners.get(event);
+    if (!group) return;
+    for (const callback of [...group]) {
+      if (!group.has(callback)) continue;
+      try {
+        const result = callback(value);
+        if (typeof result?.then === 'function') Promise.resolve(result).catch(report);
+      } catch (error) { report(error); }
+    }
+  }
+
   channel.receiveMessage(raw => {
+    if (typeof raw !== 'string' || raw.length > 65536) return;
     let reply;
     try { reply = JSON.parse(raw); } catch { return; }
-    if (reply?.v === 1 && typeof reply.token === 'string') {
-      invalidate();
+    if (reply?.event !== undefined) {
+      if (token && eventChannel && reply.v === 2 && reply.channel === eventChannel &&
+          validName(reply.event) && Object.keys(reply).length === 4 &&
+          Object.prototype.hasOwnProperty.call(reply, 'value')) emit(reply);
+    } else if (reply?.v === 1 && typeof reply.token === 'string') {
+      // Preserve subscriptions installed before the initial challenge.
+      if (token) invalidate();
       token = reply.token;
+      eventChannel = typeof reply.channel === 'string' ? reply.channel : undefined;
       window.dispatchEvent(new Event('frame-ready'));
     } else if (token && reply?.v === 1 && reply.resumed === true) {
       window.dispatchEvent(new Event('frame-resumed'));
@@ -60,7 +103,7 @@
     const fail = code => version === 1 ? Promise.resolve(null) : Promise.reject(error(code));
     if (!token) return fail('not_ready');
     if (pending.size >= 32) return fail('busy');
-    if (typeof command !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(command)) return fail('invalid_command');
+    if (!validName(command)) return fail('invalid_command');
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
         (signal != null && !(signal instanceof AbortSignal))) return fail('invalid_options');
     if (signal?.aborted) return fail('cancelled');
@@ -108,6 +151,7 @@
 
   window.frameDesktop = Object.freeze({
     get ready() { return Boolean(token); },
+    on,
     call(command) { return send(1, command, undefined, 120000); },
     invoke(command, payload, { timeoutMs = 30000, signal } = {}) {
       return send(2, command, payload, timeoutMs, signal);

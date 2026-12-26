@@ -44,6 +44,51 @@ public class WindowRecoveryTests
         Assert.Equal(0, code);
     }
 
+    [Theory]
+    [InlineData(CloseBehavior.Adaptive, true)]
+    [InlineData(CloseBehavior.Suspend, false)]
+    [InlineData(CloseBehavior.Hide, true)]
+    public void RetryingDismissedWindowWaitsForPresentation(CloseBehavior policy, bool focus)
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var view = ui.Open("status", Page with { OnClose = policy });
+            var original = Assert.Single(backend.Windows);
+            view.Failed += _ => view.Retry();
+            view.Dismiss();
+            original.Fail(new(WindowFailureKind.RendererExited));
+            view.Retry();
+            Assert.True(view.IsRetained);
+            Assert.False(original.Visible);
+            Assert.Single(backend.Windows);
+            if (focus) view.Focus(); else view.Show();
+            Assert.False(view.IsRetained);
+            Assert.Null(view.LastFailure);
+            Assert.Equal(2, backend.Windows.Count);
+            Assert.True(backend.Windows[1].Visible);
+            Assert.Equal(focus, backend.Windows[1].Focused);
+            ui.ReleaseRetainedWindows();
+            Assert.False(view.IsClosed);
+        });
+    }
+
+    [Fact]
+    public void RetriedViewCanStillBeEvictedBeforePresentation()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var view = ui.Open("status", Page with { OnClose = CloseBehavior.Adaptive });
+            view.Failed += _ => view.Retry();
+            view.Dismiss();
+            Assert.Single(backend.Windows).Fail(new(WindowFailureKind.RendererExited));
+            ui.ReleaseRetainedWindows();
+            Assert.True(view.IsClosed);
+            Assert.False(Assert.Single(backend.Windows).Visible);
+        });
+    }
+
     [Fact]
     public void UnhandledFailureClosesOnlyItsWindowAndSignalsExitCode()
     {

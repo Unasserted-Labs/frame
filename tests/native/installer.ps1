@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:RUNNER_TEMP ("Frame-" + [guid]::NewGuid().ToString("N"))
 $source = Join-Path $root 'published'
-$install = Join-Path $root 'installed'
+$install = Join-Path $root 'installed app'
 $name = Split-Path $root -Leaf
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (!(Test-Path $iscc)) {
@@ -11,22 +11,81 @@ if (!(Test-Path $iscc)) {
 }
 dotnet publish samples/Minimal -c Release -r win-x64 --self-contained true -o $source
 if ($LASTEXITCODE) { throw "Publish failed" }
-& $iscc /Qp "/DProductName=$name" "/DProductId=org.frame.$name" /DProductVersion=1.0.0 /DExecutable=Minimal "/DPublishDir=$source" "/O$root" eng/release/windows.iss
-if ($LASTEXITCODE) { throw "Setup compilation failed" }
-function Invoke-TestProgram([string]$File, [string[]]$Options) {
+function Build-Installer([string]$Version) {
+    & $iscc /Qp "/DProductName=$name" "/DProductId=org.frame.$name" "/DProductVersion=$Version" /DExecutable=Minimal "/DPublishDir=$source" "/O$root" "/FSetup-$Version" eng/release/windows.iss
+    if ($LASTEXITCODE) { throw "Setup $Version compilation failed" }
+}
+function Invoke-TestProgram([string]$File, [string[]]$Options, [int]$ExpectedExit = 0) {
     $process = Start-Process -FilePath $File -ArgumentList $Options -PassThru
     if (!$process.WaitForExit(90000)) { $process.Kill(); throw "$File timed out" }
-    if ($process.ExitCode) { throw "$File exited with $($process.ExitCode)" }
+    if ($process.ExitCode -ne $ExpectedExit) { throw "$File exited with $($process.ExitCode), expected $ExpectedExit" }
+}
+function Assert-Content([string]$Path, [string]$Expected) {
+    if ((Get-Content -LiteralPath "$install\$Path" -Raw).Trim() -cne $Expected) {
+        throw "Unexpected contents of $Path"
+    }
 }
 $quiet = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+$installOptions = $quiet + @("/DIR=`"$install`"")
 & $iscc /Qp "/O$root" tests/native/webview2-check.iss
 if ($LASTEXITCODE) { throw "WebView2 version test compilation failed" }
 Invoke-TestProgram "$root\WebView2Check.exe" $quiet
-Invoke-TestProgram "$root\Minimal-Setup.exe" ($quiet + @("/DIR=`"$install`""))
+
+# Exercise both hashed Vite files and ordinary public assets in a real upgrade.
+New-Item -ItemType Directory -Path "$source\wwwroot\assets" -Force | Out-Null
+New-Item -ItemType Directory -Path "$source\retired-folder" | Out-Null
+Set-Content "$source\retired-folder\data.txt" 'same content'
+Set-Content "$source\wwwroot\assets\index-D7XP91.js" 'old'
+Set-Content "$source\wwwroot\retired.txt" 'old'
+Set-Content "$source\wwwroot\settings.json" '{}'
+Set-Content "$source\wwwroot\current.txt" 'first'
+Build-Installer '1.9.0'
+Remove-Item "$source\retired-folder" -Recurse
+Remove-Item "$source\wwwroot\assets\index-D7XP91.js", "$source\wwwroot\retired.txt", "$source\wwwroot\settings.json"
+Set-Content "$source\wwwroot\assets\index-N9RW21.js" 'new'
+Set-Content "$source\wwwroot\current.txt" 'second'
+Build-Installer '1.10.0'
+
+Invoke-TestProgram "$root\Setup-1.9.0.exe" $installOptions
 try {
+    Assert-Content 'wwwroot\assets\index-D7XP91.js' 'old'
+    Assert-Content 'wwwroot\retired.txt' 'old'
+    Assert-Content 'wwwroot\current.txt' 'first'
     Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
     Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
+    Set-Content "$install\wwwroot\assets\unrelated.js" 'user'
+    Set-Content "$install\wwwroot\settings.json" '{"changed":true}'
+
+    # A retired directory replaced with a junction must never be traversed.
+    Move-Item "$install\retired-folder" "$root\outside"
+    New-Item -ItemType Junction -Path "$install\retired-folder" -Target "$root\outside" | Out-Null
+    Invoke-TestProgram "$root\Setup-1.10.0.exe" $installOptions
+    if (!(Test-Path "$root\outside\data.txt")) { throw 'Upgrade followed a junction' }
+    if ((Test-Path "$install\wwwroot\assets\index-D7XP91.js") -or (Test-Path "$install\wwwroot\retired.txt")) {
+        throw 'Upgrade left an obsolete payload file'
+    }
+    Assert-Content 'wwwroot\assets\index-N9RW21.js' 'new'
+    Assert-Content 'wwwroot\current.txt' 'second'
+    Assert-Content 'wwwroot\settings.json' '{"changed":true}'
+    Assert-Content 'wwwroot\assets\unrelated.js' 'user'
+    Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
+
+    # Inno returns 7 for a PrepareToInstall refusal. Exercise both the numeric
+    # downgrade guard and an older installation without ownership information.
+    Invoke-TestProgram "$root\Setup-1.9.0.exe" $installOptions 7
+    Assert-Content 'wwwroot\current.txt' 'second'
+    $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\org.frame.${name}_is1"
+    Remove-ItemProperty -LiteralPath $key -Name FrameFilesV1
+    Invoke-TestProgram "$root\Setup-1.10.0.exe" $installOptions 7
+    Assert-Content 'wwwroot\assets\unrelated.js' 'user'
 } finally {
+    if (Test-Path "$install\retired-folder") {
+        $directory = Get-Item -LiteralPath "$install\retired-folder"
+        if ($directory.LinkType -eq 'Junction') { $directory.Delete() }
+    }
     Invoke-TestProgram "$install\unins000.exe" $quiet
 }
-if (Test-Path "$install\Minimal.exe") { throw "App remained after uninstall" }
+if ((Test-Path "$install\Minimal.exe") -or (Test-Path "$install\wwwroot\assets\index-N9RW21.js")) {
+    throw "Payload remained after uninstall"
+}
+Assert-Content 'wwwroot\assets\unrelated.js' 'user'

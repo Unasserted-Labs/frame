@@ -28,8 +28,9 @@ internal readonly record struct BridgeRequest(long Id, string Command, JsonEleme
 internal static class BridgeProtocol
 {
     internal const int MaxMessageLength = 65_536;
-    internal const int MaxCommandLength = 64;
     internal const int MaxConcurrent = 32;
+
+    internal static bool ValidName(string name) => name.Length is > 0 and <= 64 && name.All(char.IsAsciiLetterOrDigit);
 
     internal static bool TryReadRequest(string message, string token, long lastRequest, out BridgeRequest request)
     {
@@ -52,8 +53,8 @@ internal static class BridgeProtocol
                 return true;
             }
 
-            if (!root.TryGetProperty("command", out var name) || name.GetString() is not { Length: > 0 and <= MaxCommandLength } command ||
-                !command.All(char.IsAsciiLetterOrDigit)) return false;
+            if (!root.TryGetProperty("command", out var name) || name.GetString() is not { } command ||
+                !ValidName(command)) return false;
             if (v == 1)
             {
                 if (message.Length > 512 || root.GetPropertyCount() != 4) return false;
@@ -74,34 +75,48 @@ internal static class BridgeProtocol
     }
 
     // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
-    internal static string Challenge(string token) => Encode(token, 0, null);
+    internal static string Challenge(string token, Guid channel) => Encode(token, 0, null, channel);
     internal static string Reply(long id, string? value) => Encode(null, id, value is { Length: > MaxMessageLength } ? null : value);
     internal static string Error(long id, string error) => $$"""{"v":2,"id":{{id}},"error":"{{error}}"}""";
 
-    internal static string Result<T>(long id, T value, JsonTypeInfo<T> type)
+    internal static string Result<T>(long id, T value, JsonTypeInfo<T> type) =>
+        EncodeTyped(id, default, null, value, type) ?? Error(id, "response_too_large");
+
+    internal static string? Event<T>(Guid channel, string name, T value, JsonTypeInfo<T> type) =>
+        EncodeTyped(0, channel, name, value, type);
+
+    private static string? EncodeTyped<T>(long id, Guid channel, string? name, T value, JsonTypeInfo<T> type)
     {
         var data = new ArrayBufferWriter<byte>(256);
         using (var writer = new Utf8JsonWriter(data))
         {
             writer.WriteStartObject();
             writer.WriteNumber("v", 2);
-            writer.WriteNumber("id", id);
+            if (name == null) writer.WriteNumber("id", id);
+            else
+            {
+                writer.WriteString("channel", channel);
+                writer.WriteString("event", name);
+            }
             writer.WritePropertyName("value");
             JsonSerializer.Serialize(writer, value, type);
             writer.WriteEndObject();
         }
-        return data.WrittenCount <= MaxMessageLength
-            ? Encoding.UTF8.GetString(data.WrittenSpan) : Error(id, "response_too_large");
+        return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : null;
     }
 
-    private static string Encode(string? challenge, long id, string? value)
+    private static string Encode(string? challenge, long id, string? value, Guid channel = default)
     {
         var data = new ArrayBufferWriter<byte>(128);
         using (var writer = new Utf8JsonWriter(data))
         {
             writer.WriteStartObject();
             writer.WriteNumber("v", 1);
-            if (challenge != null) writer.WriteString("token", challenge);
+            if (challenge != null)
+            {
+                writer.WriteString("token", challenge);
+                writer.WriteString("channel", channel);
+            }
             else
             {
                 writer.WriteNumber("id", id);

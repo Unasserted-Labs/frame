@@ -61,12 +61,41 @@ public sealed partial class FrameApp
         finally { deciding = false; }
     }
 
+    internal Action? SessionQuit { get; set; }
+    internal long QuitRevision { get; private set; }
+
+    /// <summary>
+    /// Withdraw pending consent if application state changes during a multi-process quit.
+    /// Call on the dispatcher. Opening a window already invalidates prior consent.
+    /// </summary>
+    public void InvalidateQuit()
+    {
+        VerifyAccess();
+        ++QuitRevision;
+    }
+
     private bool ApproveQuit()
     {
+        if (deciding || stopping) return false;
+        if (SessionQuit != null)
+        {
+            // Keep the requesting renderer alive until all peers have agreed.
+            SessionQuit();
+            return false;
+        }
+        if (!CanQuit()) return false;
+        stopping = true;
+        return true;
+    }
+
+    internal bool CanQuit()
+    {
+        VerifyAccess();
         if (deciding || stopping) return false;
         deciding = true;
         try
         {
+            var revision = QuitRevision;
             if (!AllowsQuit() || stopping) return false;
             // Consult every view, even hidden ones, before letting the backend tear down any.
             var pending = windows.Values.ToArray();
@@ -74,9 +103,7 @@ public sealed partial class FrameApp
                 if (window.IsClosed || !window.AllowsClose(WindowCloseReason.Quit) || stopping) return false;
 
             // A nested event loop may have opened or replaced a document during confirmation.
-            if (windows.Count != pending.Length || pending.Any(window => window.IsClosed)) return false;
-            stopping = true;
-            return true;
+            return revision == QuitRevision && windows.Count == pending.Length && !pending.Any(window => window.IsClosed);
         }
         finally { deciding = false; }
     }

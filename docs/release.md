@@ -30,7 +30,15 @@ signtool verify /pa /v .\MyApp-Setup.exe
 if ($LASTEXITCODE) { throw 'Signature verification failed' }
 ```
 
-Set `$thumbprint` to your certificate's thumbprint and `$timestampUrl` to your certificate provider's timestamp service. Review [the CI installation test](../tests/native/installer.ps1) for unattended install, launch and removal.
+Set `$thumbprint` to your certificate's thumbprint and `$timestampUrl` to your certificate provider's timestamp service.
+
+### Windows upgrades
+
+Keep `ProductId` and the installation directory stable. Use a numeric three- or four-part `ProductVersion`, such as `1.10.0`. Setup compares the components numerically, permits same-version repairs and blocks downgrades before copying files. For an intentional downgrade, a directory change or an installation made with the older template without ownership records, back up any local changes and uninstall the existing application first. Older installers themselves cannot enforce the new version check.
+
+Setup records shipped paths and SHA-256 digests in the per-user uninstall entry. After a successful upgrade it removes unchanged files missing from the new publish, including retired Vite bundles and ordinary public assets. It skips modified retired files and leaves unrelated files in place. Keep mutable data in a separate user data directory. New releases replace files at paths they ship, and Inno's uninstaller can remove any path previously shipped by the product.
+
+The [Windows installation test](../tests/native/installer.ps1) installs and launches one release twice, upgrades it, verifies the installed assets, launches again and checks downgrade and legacy-install refusals before uninstalling. For unattended setup, a failed preflight returns exit code `7`. Incomplete cleanup returns `10` after installation. Close the application and rerun setup to retry.
 
 ## macOS
 

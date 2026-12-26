@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace Frame;
 
 /// <summary>One resident owner and at most one disposable renderer per window role.</summary>
-public sealed class DesktopSession : IDisposable
+public sealed partial class DesktopSession : IDisposable
 {
     /// <summary>Exit code a renderer can return to request shutdown of the entire session.</summary>
     public const int QuitRequested = 42;
@@ -72,8 +72,18 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
-    private static Process StartRenderer() =>
-        Process.Start(Renderer()) ?? throw new InvalidOperationException("Cannot start the renderer.");
+    private Process StartRenderer()
+    {
+        var info = Renderer();
+        var channel = new QuitChannel(info, RendererRequestedQuit);
+        try
+        {
+            var child = Process.Start(info) ?? throw new InvalidOperationException("Cannot start the renderer.");
+            channels.Add(child, channel);
+            return child;
+        }
+        catch { channel.Dispose(); throw; }
+    }
 
     private Process? TakePreparedRenderer(string role)
     {
@@ -81,7 +91,7 @@ public sealed class DesktopSession : IDisposable
         var child = prepared;
         prepared = null;
         if (!child.HasExited) return child;
-        child.Dispose();
+        Close(child);
         return null;
     }
 
@@ -117,7 +127,7 @@ public sealed class DesktopSession : IDisposable
             List<TrayMenuItem> items = [new("Open " + title, OpenMain) { OnPrimaryClick = Primary, Flyout = Flyout }, .. commands ?? []];
             if (OperatingSystem.IsWindows() && windowsLauncher != null && File.Exists(windowsLauncher))
                 items.Add(WindowsStartup.Toggle(id, windowsLauncher));
-            items.Add(new("Quit " + title, stop));
+            items.Add(new("Quit " + title, RequestQuit));
             try
             {
                 tray = FrameTray.Create(title, items, windowsIcon, notificationItem, linuxIcon, macLabel);
@@ -188,7 +198,7 @@ public sealed class DesktopSession : IDisposable
     {
         lock (windows)
         {
-            if (disposed) return;
+            if (disposed || quitAccepted) return;
             if (quit == null) throw new InvalidOperationException("Start the session first.");
             ArgumentException.ThrowIfNullOrWhiteSpace(role);
             ArgumentNullException.ThrowIfNull(launch);
@@ -250,19 +260,24 @@ public sealed class DesktopSession : IDisposable
         var code = child.ExitCode;
         Close(child);
         DesktopLog.Write(id, code is 0 or QuitRequested ? DesktopEvent.RendererClosed : DesktopEvent.RendererFailed);
+        if (quitAccepted) return true;
         if (code != QuitRequested && (windows.Count != 0 || tray?.IsVisible == true)) return false;
-        quit!();
+        RequestQuit();
         return true;
     }
 
-    /// <summary>After the initial launch line, only focus is valid. EOF ends the renderer.</summary>
+    /// <summary>
+    /// Call once on the renderer dispatcher after reading the launch line. Exit and native quit
+    /// request agreement from all renderers. Losing the owner still ends this process immediately.
+    /// </summary>
     public static void WatchOwner(FrameApp app, FrameWindow main)
     {
+        app.VerifyAccess();
 #if !FRAME_PROBE
-        // Command-Q is an explicit application quit, unlike closing a single
-        // renderer window. Standalone apps still exit normally with code zero.
+        // Older owners use the process exit code to recognize Command-Q.
         if (app.Provider is NativeBackend native) native.QuitExitCode = QuitRequested;
 #endif
+        QuitChannel.Attach(app);
         _ = Task.Run(() => ReadOwner(app, main));
     }
 
@@ -277,8 +292,10 @@ public sealed class DesktopSession : IDisposable
         app.Post(app.Stop);
     }
 
-    private static void Close(Process child)
+    private void Close(Process child)
     {
+        channels.Remove(child, out var channel);
+        channel?.Dispose();
         try
         {
             try { child.StandardInput.Close(); }
@@ -289,7 +306,7 @@ public sealed class DesktopSession : IDisposable
         finally { child.Dispose(); }
     }
 
-    /// <summary>Discard queued opens, stop the tray and child processes, and release the owner lease.</summary>
+    /// <summary>Force shutdown without consulting renderers. For user-initiated quit call RequestQuitAsync first.</summary>
     public void Dispose()
     {
         Process[] remaining;

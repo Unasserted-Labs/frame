@@ -26,8 +26,9 @@ public sealed partial class FrameWindow
 {
     private Timer? deadline;
     private long attempt;
+    private bool retryOnPresent;
 
-    /// <summary>Last unresolved failure, cleared on retry.</summary>
+    /// <summary>Last unresolved failure, cleared when the replacement starts.</summary>
     public WindowFailure? LastFailure { get; private set; }
 
     /// <summary>
@@ -89,14 +90,24 @@ public sealed partial class FrameWindow
 
     /// <summary>
     /// Recreate the failed view from its original options, preserving bindings and event subscriptions.
+    /// A dismissed view waits for Show or Focus and can still expire.
     /// The replacement starts a new document. Use bounded retries and close on persistent failure.
     /// </summary>
     public void Retry()
     {
+        _ = Handle;
+        if (LastFailure == null) throw new InvalidOperationException("Only a failed window can be retried.");
+        if (IsRetained) { retryOnPresent = true; return; }
+        ReplaceFailedView();
+    }
+
+    private void ReplaceFailedView()
+    {
         var previous = Handle;
-        var failure = LastFailure ?? throw new InvalidOperationException("Only a failed window can be retried.");
+        var failure = LastFailure;
         // Attach before retiring the old view so a foreground loop never sees zero windows.
         var replacement = app.Provider.Create(options);
+        retryOnPresent = false;
         CancelExpiry();
         Unsubscribe();
         native = replacement;

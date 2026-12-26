@@ -60,6 +60,8 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public string? UserAgent { get; init; }
     /// <summary>Choose how dismissal affects the document and its resources.</summary>
     public CloseBehavior OnClose { get; init; }
+    /// <summary>Enable host events for a web window with no bound commands. Commands enable events automatically.</summary>
+    public bool EnableEvents { get; init; }
     /// <summary>Additional exact HTTP paths at the same origin. Copied when the window opens.</summary>
     public IReadOnlyList<string> AdditionalPaths { get; init; } = [];
     /// <summary>Handle a suppressed HTTP(S) popup. Check the destination before handing it off.</summary>
@@ -109,6 +111,7 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
             throw new ArgumentException("A web flyout needs nonempty icon bounds and no explicit position.", nameof(FlyoutAnchor));
         if (Panel != null)
         {
+            if (EnableEvents) throw new ArgumentException("Panels have no document for events.", nameof(EnableEvents));
             ArgumentNullException.ThrowIfNull(Panel.Invoke);
             ArgumentException.ThrowIfNullOrWhiteSpace(Panel.Button);
             ArgumentNullException.ThrowIfNull(Panel.Text);

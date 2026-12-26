@@ -46,6 +46,12 @@ public sealed partial class FrameWindow
     private void Present(bool focus)
     {
         var handle = Handle;
+        if (retryOnPresent)
+        {
+            ReplaceFailedView();
+            if (focus && !IsClosed && !IsRetained && LastFailure == null) Handle.Focus();
+            return;
+        }
         var retained = IsRetained;
         if (retained)
         {

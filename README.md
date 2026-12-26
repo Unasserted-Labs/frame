@@ -17,7 +17,7 @@ Copy index.html to the output and enter Run from the process main thread. A fore
 Use the [package and template guide](docs/distribution.md) to extract the `frame-universal-feed` CI artifact and register it in a workspace NuGet.Config. From that workspace run the following commands with .NET 10 and Node 22.
 
 ```sh
-dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.10.nupkg
+dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.11.nupkg
 dotnet new frame-react -n MyApp
 cd MyApp
 dotnet run
@@ -38,7 +38,7 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.10]" />
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.11]" />
   <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
 </ItemGroup>
 ```
@@ -75,7 +75,7 @@ ui.Open("reader", new WindowOptions("Reader", origin), window =>
 });
 ```
 
-Retry rebuilds the original window with fresh document authority and keeps its .NET bindings. An unhandled failure closes just that window and makes a normal loop exit return 1. An unavailable native host can still throw at startup. `StartupTimeout` defaults to one minute for the first document. Use your own readiness signal for frontend mounting.
+Retry rebuilds the original window with fresh document authority and keeps its .NET bindings. Retrying a dismissed view waits for Show or Focus. Its existing eviction deadline still applies. An unhandled failure closes just that window and makes a normal loop exit return 1. An unavailable native host can still throw at startup. `StartupTimeout` defaults to one minute for the first document. Use your own readiness signal for frontend mounting.
 
 **Upgrading from dev.8** — Web storage defaults to `WebStorage.Ephemeral` on all platforms. Set `Storage = WebStorage.Persistent` for a window that needs the browser profile across launches, including apps that previously relied on Windows defaults. Use a unique app identity and stable origin. An ephemeral loopback port changes the origin. Private windows may share data in one session. Keep durable account data in your backend.
 
@@ -132,19 +132,24 @@ new TrayMenuItem("Open library", OpenLibrary)
 
 Use a background app loop so closing a popup can leave the tray running. Each web flyout incurs browser startup on first use. By default it is destroyed on dismissal. If you opt into retention, reuse the same options and evict retained views when the account changes.
 
+## Push updates to a web view
+
+Use [window.TryEmit and frameDesktop.on](docs/bridge.md#sending-events-from-net) for typed, one-way notifications. Bind a command or enable events explicitly with `WindowOptions.EnableEvents`. Each new document has its own channel. The application decides which state to publish and how to recover missed events.
+
 ## Keep the desktop responsive
 
 - [Compact](samples/Compact) starts with a native label and button. Opening the workspace creates its first browser view. Dismiss the workspace and reopen it within five seconds to reuse the same document.
 - Set WindowOptions.OnClose to Destroy (default), Hide, Suspend or Adaptive. Dismiss follows that policy. Close requests destruction regardless of policy. Closing can veto either action. Adaptive uses WindowOptions.Retention and cancels pending expiry on focus. Treat suspension as best effort. Keep sensitive views disposable.
 - RunDesktopParallel overlaps service startup with the native loop. It calls the UI opener after the listener has started. The original RunDesktop retains its sequential behavior.
 - A DesktopSession owner may call PrepareMain after acquisition and before service initialization. The child must wait for its private launch line. Set CompactLaunch for a distinct primary-click URL. SeparateCompactWindow opts into a separate role when compact and full views have different retained state.
+- For [session-wide quit](docs/closing.md#multiple-renderer-processes), call DesktopSession.WatchOwner in each renderer. Tray Quit, Command-Q and renderer Exit consult every participant. Use RequestQuitAsync for custom owner commands and Dispose for forced teardown.
 - Set DesktopSession.Flyout before starting to override the primary action on Windows and macOS. During slow initialization call StartTray, then Ready once the listener can accept authenticated requests. Open requests coalesce by role until Ready. Disposing a failed startup drops pending requests and stops any prepared renderer. Existing Start combines both steps.
 - On Linux, the GTK host resolves WebKitGTK and JavaScriptCore when the first web document is requested. The runtime libraries stay loaded until process exit. A disposable renderer is the reliable memory boundary.
 - TrayPlacement.NearPointer clamps to a Windows work area and returns null for centered fallback elsewhere. WindowOptions.Borderless is optional.
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.10-win-x64`. The combined CI feed uses `0.1.0-dev.10` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
+Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.11-win-x64`. The combined CI feed uses `0.1.0-dev.11` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
 
 To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md) and [paired performance](benchmarks). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
 

@@ -16,13 +16,15 @@ web.Use(async (context, next) =>
     await next();
 });
 foreach (var path in new[] { "/", "/next" })
-    web.MapGet(path, () => Results.Text("<!doctype html><script src='/probe.js'></script>", "text/html"));
+    web.MapGet(path, () => Results.Text("<!doctype html><body><script src='/probe.js'></script>", "text/html"));
 foreach (var path in new[] { "/denied", "/popup" })
     web.MapGet(path, () => { Console.WriteLine($"Blocked resource requested: {path}"); Interlocked.Increment(ref forbidden); return Results.Text("Forbidden"); });
 
 web.MapGet("/probe.js", () => Results.Text("""
     const edge = window.chrome?.webview;
     const channel = edge || window.webkit.messageHandlers.frame;
+    const link = document.createElement("a");
+    link.href = "#section";
     let token, retry;
     function send(id, command, proof = token) {
       channel.postMessage(JSON.stringify({v: 1, id, command, token: proof}));
@@ -31,19 +33,31 @@ web.MapGet("/probe.js", () => Results.Text("""
       const reply = JSON.parse(raw);
       if (reply.token) {
         token = reply.token;
-        if (location.pathname === "/next") {
-          const old = sessionStorage.getItem("previous");
-          sessionStorage.removeItem("previous");
-          if (!old || old === token) return;
-          send(3, "forbidden", old);
-          send(1, "fresh");
-        } else {
-          sessionStorage.setItem("previous", token);
+        const old = sessionStorage.getItem("previous");
+        sessionStorage.setItem("previous", token);
+        if (!old) {
           window.open("/popup", "_blank");
+          document.body.append(link);
           addEventListener("hashchange", () => send(1, "anchor"), { once: true });
-          location.hash = "section";
+          link.click();
+        } else if (old !== token) {
+          send(7, "forbidden", old);
+          send(1, location.pathname === "/next" ? "fresh" : "reloaded");
         }
       } else if (reply.value === "anchor") {
+        // Repeating an anchor has no hashchange event. Give the engine a turn
+        // to deliver its navigation policy callback before each request.
+        link.click();
+        setTimeout(() => send(2, "repeat"), 50);
+      } else if (reply.value === "repeat") {
+        location.href = "#section";
+        setTimeout(() => send(3, "sameHref"), 50);
+      } else if (reply.value === "sameHref") {
+        location.hash = "section";
+        setTimeout(() => send(4, "sameHash"), 50);
+      } else if (reply.value === "sameHash") {
+        location.reload();
+      } else if (reply.value === "reloaded") {
         location.assign("/denied");
         // There is no JS event for a vetoed navigation. Retry the same
         // sequence number until the original document proves it is live.
@@ -62,6 +76,7 @@ web.MapGet("/probe.js", () => Results.Text("""
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var calls = new List<string>();
+string[] expected = ["anchor", "repeat", "sameHref", "sameHash", "reloaded", "survived", "fresh", "done"];
 int ready = 0, closed = 0;
 var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
 {
@@ -73,7 +88,7 @@ var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
     {
         window.Ready += () => ready++;
         window.Closed += () => closed++;
-        foreach (var command in new[] { "anchor", "survived", "fresh", "forbidden", "done" })
+        foreach (var command in expected.Append("forbidden"))
             window.Bind(command, () =>
             {
                 calls.Add(command);
@@ -83,5 +98,5 @@ var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
     });
 }, deadline.Token);
 Console.WriteLine($"Ready {ready}, closed {closed}, forbidden requests {forbidden}, commands [{string.Join(", ", calls)}]");
-return result == 0 && !deadline.IsCancellationRequested && ready == 2 && closed == 1 && forbidden == 0 &&
-    calls.SequenceEqual(["anchor", "survived", "fresh", "done"]) ? 0 : 1;
+return result == 0 && !deadline.IsCancellationRequested && ready == 3 && closed == 1 && forbidden == 0 &&
+    calls.SequenceEqual(expected) ? 0 : 1;

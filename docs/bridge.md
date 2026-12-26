@@ -1,6 +1,6 @@
-# Calling .NET from a local page
+# Messages between .NET and a local page
 
-Serve `FrameScript.Source` before the frontend entry point. Register commands during window configuration. At least one command is required for FRAME to send the page a challenge and raise `frame-ready`. Each window has its own command list. Keep untrusted scripts and child frames out of privileged pages. See the [document policy](architecture.md).
+Serve `FrameScript.Source` before the frontend entry point. Register commands during window configuration. Binding a command or setting `WindowOptions.EnableEvents = true` enables the document challenge and the `frame-ready` event. Each window has its own command list and event channel. Keep untrusted scripts and child frames out of privileged pages. See the [document policy](architecture.md).
 
 ## Typed commands
 
@@ -67,6 +67,42 @@ Commands have case-sensitive names of 1–64 ASCII letters or digits. Each page 
 
 The entire typed request envelope fits in 65,536 UTF-16 code units and 32 levels of JSON nesting. Responses are limited to 65,536 encoded UTF-8 bytes. Use an application-owned endpoint for large transfers or streaming. Input is validated before dispatch. Malformed envelopes, untrusted senders and replayed sequence numbers receive no reply. A new navigation, document commit or window close invalidates outstanding work. A late callback cannot deliver its result to a replacement document.
 
+## Sending events from .NET
+
+Use `TryEmit` on the dispatcher for small, one-way updates. Subscribe with `frameDesktop.on` before or after the initial challenge. A window that only publishes events can set `EnableEvents = true` without binding any commands.
+
+For example, suppose an application service named `jobs` exposes an integer `Completed` and an `Action<int>` event named `ProgressChanged`. Let the page ask for the current value after subscribing so an update during startup is harmless.
+
+```csharp
+ui.Open("monitor", new WindowOptions("Monitor", origin), window =>
+{
+    void Publish(int count) => window.TryEmit("progress", count, MonitorJson.Default.Int32);
+    void OnProgress(int count) => ui.Post(() => Publish(count));
+
+    window.Bind("refresh", () => { Publish(jobs.Completed); return null; });
+    jobs.ProgressChanged += OnProgress;
+    window.Closed += () => jobs.ProgressChanged -= OnProgress;
+});
+
+[JsonSerializable(typeof(int))]
+internal partial class MonitorJson : JsonSerializerContext;
+```
+
+```js
+const desktop = window.frameDesktop;
+const unsubscribe = desktop.on("progress", count => console.log(count));
+const refresh = () => desktop.call("refresh");
+if (desktop.ready) refresh();
+else window.addEventListener("frame-ready", refresh, { once: true });
+// Call unsubscribe() when the component unmounts.
+```
+
+Each registration returns its own idempotent unsubscribe function. FRAME clears listeners on page exit or a replacement challenge and reports listener errors without interrupting other subscribers. React components can return the unsubscribe function from an effect.
+
+Event names follow the command naming rules. The full JSON envelope must fit in 65,536 UTF-8 bytes. Invalid names and serialization errors throw. `TryEmit` returns false if the window lacks an active bridge, has a pending navigation, closes during serialization or exceeds the size limit. A true result means FRAME handed the message to the provider. There is no acknowledgment, buffering for future subscribers or replay after a reload. Coalesce high-frequency updates in the application.
+
+The target is the document active **when the dispatcher executes** `TryEmit`. A new document has a fresh channel and drops late events from its predecessor. Use command results for data tied to a specific request. Avoid posting private results from a worker to whichever page becomes active later.
+
 ## Using TypeScript
 
 The React template includes [desktop.ts](../samples/React/desktop.ts). Add your command signatures to its `FrameCommands` interface or extend the interface from an imported module. For the `lookup` binding above, add this to a file alongside `desktop.ts`.
@@ -77,6 +113,9 @@ import { isFrameError, onDesktopReady } from "./desktop";
 declare module "./desktop" {
   interface FrameCommands {
     lookup: { request: { id: number }; response: { id: number; title: string } };
+  }
+  interface FrameEvents {
+    progress: number;
   }
 }
 
@@ -93,7 +132,13 @@ onDesktopReady(async () => {
 });
 ```
 
-Commands outside the map return `Promise<unknown>`. The map helps TypeScript check calls and infer results. The .NET application still has to bind each command and validate its inputs.
+Commands outside the map return `Promise<unknown>`. Event listeners receive the type in `FrameEvents`, or `unknown` for an unlisted name. The .NET application still has to bind each command and validate its inputs.
+
+## Routes and larger transfers
+
+For a hash router, keep a single entry URL. For a history router, list every additional trusted document path in `WindowOptions.AdditionalPaths` (for example, `["/jobs", "/settings"]`) and serve the entry page at those paths on reload. A history change can affect the source URL checked for bridge calls even if the browser never requested another page.
+
+For streaming or large payloads, use an application-owned endpoint. Keep API paths out of `AdditionalPaths`, which grants document navigation. The React sample's content policy blocks fetch by default. If using a same-origin API, allow `connect-src 'self'` and enforce access control on the endpoint itself. A loopback listener can also receive requests from clients outside the WebView.
 
 ## Dispatcher commands
 

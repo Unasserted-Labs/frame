@@ -17,7 +17,9 @@
     X(webkit_get_major_version) \
     X(webkit_get_minor_version) \
     X(webkit_javascript_result_get_js_value) \
+    X(webkit_navigation_action_get_navigation_type) \
     X(webkit_navigation_action_get_request) \
+    X(webkit_navigation_action_is_redirect) \
     X(webkit_navigation_policy_decision_get_navigation_action) \
     X(webkit_network_error_quark) \
     X(webkit_permission_request_deny) \
@@ -38,6 +40,7 @@
     X(webkit_settings_set_javascript_can_open_windows_automatically) \
     X(webkit_settings_set_media_playback_requires_user_gesture) \
     X(webkit_settings_set_user_agent) \
+    X(webkit_uri_request_get_http_method) \
     X(webkit_uri_request_get_uri) \
     X(webkit_uri_response_get_status_code) \
     X(webkit_uri_response_get_uri) \

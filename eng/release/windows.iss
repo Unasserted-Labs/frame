@@ -20,12 +20,13 @@ SignedUninstaller=yes
 #endif
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs; AfterInstall: TrackInstalledFile
 
 [Icons]
 Name: "{autoprograms}\{#ProductName}"; Filename: "{app}\{#Executable}.exe"
 
 [Code]
+#include "windows-upgrade.iss"
 #include "webview2.iss"
 
 function RuntimeInstalled(Root: Integer): Boolean;

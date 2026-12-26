@@ -2,6 +2,9 @@ using System.Net;
 using System.Text.Json.Serialization;
 using Frame;
 
+if (args.Contains("--session") || args.Contains("--window"))
+    return SessionProbe.Run(args);
+
 if (args.Contains("--blocked-profile"))
     return UnavailableProfile.Check();
 
@@ -27,13 +30,18 @@ web.MapGet("/test.js", () => Results.Text("""
       const api = window.frameDesktop;
       const large = 'x'.repeat(4096);
       try {
-        const [missing, first, second, legacy] = await Promise.all([
+        const status = new Promise(resolve => {
+          const off = api.on('syncStatus', value => { off(); resolve(value); });
+        });
+        const [missing, first, second, legacy, sent, received] = await Promise.all([
           api.invoke('missing', 1).catch(e => e.code),
           api.invoke('echo', large),
           api.invoke('echo', 'second'),
-          api.call('oldMissing')
+          api.call('oldMissing'),
+          api.call('requestStatus'), status
         ]);
-        if (missing === 'unknown_command' && first === large && second === 'second' && legacy === null)
+        if (missing === 'unknown_command' && first === large && second === 'second' &&
+            legacy === null && sent === 'sent' && received === 'queued')
           await api.call('passed');
       } catch { await api.call('failed'); }
     }, { once: true });
@@ -48,6 +56,7 @@ var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
 {
     ui.Open("recovery", new("FRAME recovery", web.DesktopOrigin())
     {
+        OnClose = CloseBehavior.Adaptive,
         Storage = args.Contains("--persistent") ? WebStorage.Persistent : WebStorage.Ephemeral
     }, window =>
     {
@@ -57,7 +66,16 @@ var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
             ++failures;
             if ((failures == 1 && error is { Kind: WindowFailureKind.Navigation, HttpStatusCode: 503 }) ||
                 (interrupt && failures == 2 && error.Kind == WindowFailureKind.RendererExited))
-                window.Retry();
+            {
+                if (failures == 1 && args.Contains("--persistent"))
+                {
+                    window.Dismiss();
+                    window.Retry();
+                    if (!window.IsRetained) throw new InvalidOperationException("Retry reopened a dismissed view.");
+                    ui.Post(window.Focus);
+                }
+                else window.Retry();
+            }
             else window.Close();
         };
         window.Ready += () => ++ready;
@@ -68,6 +86,8 @@ var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
             await gate.Task.WaitAsync(ct);
             return input;
         });
+        window.Bind("requestStatus", () =>
+            window.TryEmit("syncStatus", "queued", RecoveryJson.Default.String) ? "sent" : null);
         window.Bind("passed", () =>
         {
             if (interrupt && failures == 1)

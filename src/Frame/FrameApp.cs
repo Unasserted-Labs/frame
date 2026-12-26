@@ -86,10 +86,12 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
     {
         backend.Require(windows.Count == 0 ? Features.Windows : Features.Windows | Features.MultipleWindows);
         if (options.Panel != null) backend.Require(Features.StatusPanels);
+        if (options.EnableEvents) backend.Require(Features.DocumentMessages);
         if (options.FlyoutAnchor != null) backend.Require(Features.WebFlyouts);
         options = options.Snapshot();
         var window = new FrameWindow(this, backend.Create(options), options, () => windows.Remove(id));
         windows.Add(id, window);
+        ++QuitRevision;
         try
         {
             configure?.Invoke(window);

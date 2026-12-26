@@ -39,8 +39,40 @@ async function checkPage() {
   deliver({ v: 2, token: 'wrong version' });
   check(!api.ready && !readyCount, 'invalid challenge');
   const token = 'A'.repeat(64);
-  deliver({ v: 1, token });
+  const channel = '850bdd50-15dc-4eb4-85c1-633d75fff925';
+  const event = { v: 2, channel, event: 'progress', value: { completed: 2 } };
+  const events = [];
+  const listener = value => events.push(value);
+  const remove = api.on('progress', listener);
+  deliver(event);
+  deliver({ v: 1, token, channel });
   check(api.ready && readyCount === 1, 'ready event');
+  deliver({ ...event, channel: 'other' });
+  deliver({ ...event, v: 1 });
+  deliver({ ...event, event: 'Progress' });
+  deliver({ ...event, value: undefined });
+  deliver({ ...event, value: 'x'.repeat(65536) });
+  check(!events.length, 'ignore premature, malformed, stale and unmatched events');
+  const errors = [];
+  window.reportError = error => errors.push(error.message);
+  api.on('progress', () => { throw Error('sync'); });
+  api.on('progress', async () => { throw Error('async'); });
+  const removeSecond = api.on('progress', listener);
+  deliver(event);
+  await Promise.resolve();
+  check(errors.join() === 'sync,async' && events.length === 2 && events[1].completed === 2,
+        'listener failures are reported and isolated');
+  remove();
+  remove();
+  deliver({ ...event, value: null });
+  check(events.length === 3 && events[2] === null, 'idempotent unsubscribe preserves duplicate subscription');
+  removeSecond();
+  const staleSubscription = api.on('progress', listener);
+  for (const args of [['', listener], ['other name', listener], ['x'.repeat(65), listener], ['valid', 2]]) {
+    let invalid = false;
+    try { api.on(...args); } catch (error) { invalid = error instanceof TypeError; }
+    check(invalid, 'invalid subscription');
+  }
   for (const invalid of [null, 1, {}, '', 'two words', 'x'.repeat(65)]) {
     check(await api.call(invalid) === null && !sent.length, 'invalid command ignored');
   }
@@ -64,8 +96,15 @@ async function checkPage() {
   window.refuseSend = false;
   const previous = api.call('compact');
   check(sent[2].id === 4, 'retry after transport error');
-  deliver({ v: 1, token: 'B'.repeat(64) });
+  const nextChannel = '73c8543c-52c4-4adc-a9f2-e03a6316a3ba';
+  deliver({ v: 1, token: 'B'.repeat(64), channel: nextChannel });
   check(await previous === null, 'new challenge releases the previous request');
+  deliver({ ...event, channel: nextChannel });
+  check(events.length === 3, 'new challenge releases old listeners');
+  api.on('progress', listener);
+  staleSubscription();
+  deliver(event);
+  check(events.length === 3, 'a late delivery cannot reach a replacement document');
   const task = api.call('compact');
   check(sent[3].id === 5 && sent[3].token === 'B'.repeat(64), 'use the new challenge');
   deliver({ v: 1, id: 5, value: null });
@@ -76,6 +115,9 @@ async function checkPage() {
   check(sent.at(-2).v === 2 && sent.at(-2).payload.name === '猫' &&
         sent.at(-2).timeoutMs === 30000 && sent.at(-1).timeoutMs === 500, 'typed envelopes');
   deliver({ v: 1, id: 6, value: 'wrong version' });
+  deliver({ ...event, channel: nextChannel, id: 6 });
+  deliver({ ...event, channel: nextChannel });
+  check(events.length === 4, 'event cannot settle a command or include its id');
   deliver({ v: 2, id: 7, value: payload });
   check((await beta).nested[1] === false, 'typed response');
   deliver({ v: 2, id: 6, error: 'unknown_command' });
@@ -115,8 +157,12 @@ async function checkPage() {
   deliver({ v: 1, token: 'C'.repeat(64) });
   await all;
   const closing = api.call('compact');
+  api.on('progress', listener);
   dispatchEvent(new Event('pagehide'));
   check((await closing) === null && !api.ready, 'page exit');
+  deliver({ v: 1, token, channel });
+  deliver(event);
+  check(events.length === 4, 'page exit removes listeners');
 }
 
 for (const mode of ['webview2', 'webkit', 'absent']) {

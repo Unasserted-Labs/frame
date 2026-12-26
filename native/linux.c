@@ -13,7 +13,7 @@ _Static_assert(sizeof(uintptr_t) >= sizeof(uint64_t), "FRAME requires 64-bit Lin
 typedef struct {
     GtkWidget *window;
     WebKitWebView *view;
-    gboolean visible, committed;
+    gboolean visible, committed, ready;
     gint64 trace_start;
 } Window;
 
@@ -185,10 +185,21 @@ int frame_panel(uint64_t number, const char *title, const char *text, const char
     return 1;
 }
 
+// WebKit asks for a decision even when a link or location.href repeats the
+// current fragment. No commit follows, so check policy without starting a load.
+static gboolean repeats_anchor(WebKitWebView *view, WebKitNavigationAction *action, const char *uri)
+{
+    if (!strchr(uri, '#') || g_strcmp0(uri, web.webkit_web_view_get_uri(view)) ||
+        web.webkit_navigation_action_is_redirect(action)) return FALSE;
+    WebKitNavigationType type = web.webkit_navigation_action_get_navigation_type(action);
+    if (type != WEBKIT_NAVIGATION_TYPE_LINK_CLICKED && type != WEBKIT_NAVIGATION_TYPE_OTHER) return FALSE;
+    const char *method = web.webkit_uri_request_get_http_method(web.webkit_navigation_action_get_request(action));
+    return !g_strcmp0(method, "GET") || (!method && g_str_has_prefix(uri, "file:"));
+}
+
 static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision,
                               WebKitPolicyDecisionType type, gpointer id)
 {
-    (void)view;
     gboolean allow = FALSE;
     if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION ||
         type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
@@ -197,9 +208,12 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
         const char *uri = web.webkit_uri_request_get_uri(web.webkit_navigation_action_get_request(action));
         if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION)
             emit(id, FRAME_POPUP, uri, NULL);
-        else {
+        else if (uri) {
             trace(id, "navigation");
-            allow = uri && emit(id, FRAME_NAVIGATING, uri, NULL) == 1;
+            Window *w = find(id);
+            int event = w && w->ready && repeats_anchor(view, action, uri)
+                ? FRAME_CHECK_DOCUMENT : FRAME_NAVIGATING;
+            allow = emit(id, event, uri, NULL) == 1;
         }
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         WebKitResponsePolicyDecision *response = (WebKitResponsePolicyDecision *)decision;
@@ -231,11 +245,13 @@ static void load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer id
     if (event == WEBKIT_LOAD_STARTED) w->committed = FALSE;
     if (event == WEBKIT_LOAD_COMMITTED) {
         trace(id, "commit");
+        w->ready = FALSE;
         w->committed = TRUE;
         emit(id, FRAME_LOADING, uri, NULL);
     } else if (event == WEBKIT_LOAD_FINISHED && w->committed) {
         trace(id, "finished");
         w->committed = FALSE;
+        w->ready = TRUE;
         emit(id, FRAME_LOADED, uri, NULL);
     }
 }
