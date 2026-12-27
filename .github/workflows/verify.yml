@@ -97,6 +97,11 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then exe=Endurance.exe; fi
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" python benchmarks/endurance.py "benchmarks/Endurance/bin/Release/net10.0/$exe" --output artifacts/endurance
+      - name: Check pressure ramp and recovery with a small allocation
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a python benchmarks/endurance.py benchmarks/Endurance/bin/Release/net10.0/Endurance \
+            --scenario pressure --pressure-mib 8 --output artifacts/endurance/pressure
       - uses: actions/upload-artifact@v4
         if: always()
         with:

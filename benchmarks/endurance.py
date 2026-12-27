@@ -112,12 +112,15 @@ class Trial:
         messages, dropped = row['messages'], row['dropped']
         if type(messages) is not int or type(dropped) is not int or messages < self.messages or dropped < 0:
             raise ValueError('Invalid or decreasing counters')
-        values = row['latency_ms']
-        if not isinstance(values, list) or len(values) != messages - self.messages:
-            raise ValueError('Incomplete latency accounting')
-        self.messages, self.dropped = messages, dropped
+        self.messages, previous = messages, self.messages
+        self.dropped = dropped
+        if row['phase'] == 'error':
+            raise RuntimeError(row['message'])
         if dropped:
             raise RuntimeError(f'{dropped} lost messages')
+        values = row['latency_ms']
+        if not isinstance(values, list) or len(values) != messages - previous:
+            raise ValueError('Incomplete latency accounting')
         for ms in values:
             if not math.isfinite(ms) or ms < 0 or ms > self.args.timeout * 1000:
                 raise ValueError('Invalid or timed-out bridge latency')
@@ -149,15 +152,18 @@ class Trial:
             row = json.loads(line)
             event = row['phase']
             if event == 'sample':
-                self.counters(row)
                 # Trend windows compare the same point in each cycle or recovery.
                 snapshot = self.sample(row, include=phase == 'sample' and self.scenario != 'renderer')
+                self.counters(row)
                 if phase == 'sample':
-                    return snapshot
+                    return row | snapshot
                 continue
             self.record(**row)
+            if event == 'error':
+                self.counters(row)
             if event != phase:
-                raise RuntimeError(f'Expected {phase}, received {event}')
+                detail = f" ({row['kind']}, {row.get('reason')})" if event == 'failed' else ''
+                raise RuntimeError(f'Expected {phase}, received {event}{detail}')
             if phase == 'ready':
                 expected = {'idle': 0, 'multi': 4}.get(self.scenario, 1)
                 if row['windows'] != expected:
@@ -166,31 +172,39 @@ class Trial:
                 self.counters(row)
             return row
 
-    def timed(self):
+    def timed(self, ready):
         started = progress = monotonic()
-        duration = self.args.duration
-        reached = released = False
+        baseline = ready['sequences']
+        if len(baseline) != ready['windows']:
+            raise RuntimeError('Missing starting sequences')
+        reached = advanced = False
+        released_at = None
         while True:
-            previous = self.messages
-            snapshot = self.wait('sample')
+            sample = self.wait('sample')
             now = monotonic()
-            fraction = (now - started) / duration
-            if self.messages > previous:
+            fraction = (now - started) / self.args.duration
+            current = sample['sequences']
+            if len(current) != len(baseline) or any(a < b for a, b in zip(current, baseline)):
+                raise RuntimeError('Invalid view progress')
+            if all(a > b for a, b in zip(current, baseline)):
+                baseline = current
                 progress = now
-            if self.scenario != 'idle' and now - progress >= self.args.timeout:
-                raise TimeoutError('Bridge stopped making progress')
+                advanced = True
+            if now - progress >= self.args.timeout:
+                raise TimeoutError('A view stopped making progress')
+            if fraction >= 1:
+                if not advanced:
+                    raise RuntimeError('Not every view advanced after startup')
+                if self.scenario == 'pressure' and (released_at is None or self.messages <= released_at):
+                    raise RuntimeError('Missing pressure plateau or post-release activity')
+                break
             if self.scenario == 'pressure':
-                if fraction >= 1:
-                    if not (released and self.messages > previous):
-                        raise RuntimeError('Missing pressure plateau or post-release activity')
-                    break
                 budget = self.args.pressure_mib
                 target = min(budget, math.ceil(2 * fraction * budget)) if fraction < .75 else 0
-                self.pressure.adjust(target, snapshot['available_mib'])
+                self.pressure.adjust(target, sample['available_mib'])
                 reached |= target == budget
-                released |= reached and not target
-            if fraction >= 1:
-                break
+                if reached and not target and released_at is None:
+                    released_at = self.messages
 
     def lifecycle(self):
         for i in range(self.args.cycles):
@@ -226,13 +240,13 @@ class Trial:
         try:
             self.tree = ProcessTree(self.proc.pid)
             threading.Thread(target=self.read, daemon=True).start()
-            self.wait('ready')
+            ready = self.wait('ready')
             if self.scenario == 'lifecycle':
                 self.lifecycle()
             elif self.scenario == 'renderer':
                 self.renderer()
             else:
-                self.timed()
+                self.timed(ready)
             self.command('quit')
             self.wait('done')
             code = self.proc.wait(timeout=self.args.timeout)

@@ -65,6 +65,40 @@ class EnduranceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.trial.counters(dict(messages=2, dropped=0, latency_ms=[]))
 
+    def test_startup_edits_do_not_mask_a_stalled_view(self):
+        self.trial.scenario = 'multi'
+        ready = dict(windows=4, sequences=[2, 1, 1, 1])
+        with patch.object(self.trial, 'wait', return_value=dict(sequences=[48, 1, 50, 42])), \
+                patch('endurance.monotonic', side_effect=[0, 5]):
+            with self.assertRaisesRegex(RuntimeError, 'advanced'):
+                self.trial.timed(ready)
+
+    def test_terminal_error_preserves_final_counters_and_cause(self):
+        self.event('error', messages=9, dropped=1, message='View stalled')
+        with self.assertRaisesRegex(RuntimeError, 'View stalled'):
+            self.trial.wait('sample')
+        self.assertEqual(1, self.trial.report()['dropped'])
+        self.assertIn('View stalled', self.trial.log.getvalue())
+
+    def test_pressure_requires_edits_after_release_even_if_final_sample_is_flat(self):
+        self.trial.scenario = 'pressure'
+        self.args.duration, self.args.pressure_mib = 12, 1
+
+        def sample(_):
+            self.trial.messages = next(values)
+            return dict(available_mib=2048, sequences=[self.trial.messages])
+
+        for count in (3, 2):
+            values = iter([2, 2, count, count])
+            with patch.object(self.trial, 'wait', side_effect=sample), \
+                    patch('endurance.monotonic', side_effect=[0, 6, 9, 11, 12]):
+                ready = dict(windows=1, sequences=[1])
+                if count == 3:
+                    self.trial.timed(ready)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'post-release'):
+                        self.trial.timed(ready)
+
     def test_each_interruption_requires_correct_failure_and_new_ready(self):
         self.trial.scenario = 'renderer'
         self.trial.tree.kill_renderer.return_value = 123

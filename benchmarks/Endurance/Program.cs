@@ -15,6 +15,7 @@ var count = mode switch { "idle" => 0, "multi" => 4, _ => 1 };
 var views = new List<View>();
 var latencies = new List<double>(64);
 long messages = 0, dropped = 0;
+string? failureMessage = null;
 bool quitting = false, closing = false;
 using var abort = new CancellationTokenSource();
 var interval = mode == "idle" ? 1000 : 100;
@@ -34,7 +35,12 @@ var code = app.Run(ui =>
     new Thread(ReadCommands) { IsBackground = true }.Start();
 }, abort.Token);
 
-if (code != 0 || abort.IsCancellationRequested || !quitting || views.Count != 0) return 1;
+if (code != 0 || abort.IsCancellationRequested || !quitting || views.Count != 0)
+{
+    var message = failureMessage ?? $"Host stopped unexpectedly (code {code}, {views.Count} remaining views).";
+    Emit(new { phase = "error", message, messages, dropped, latency_ms = latencies });
+    return 1;
+}
 Emit(new { phase = "done", messages, dropped, latency_ms = latencies });
 return 0;
 
@@ -46,6 +52,7 @@ static void Emit(object row)
 
 void Fail(string reason)
 {
+    Interlocked.CompareExchange(ref failureMessage, reason, null);
     Console.Error.WriteLine(reason);
     abort.Cancel();
 }
@@ -86,7 +93,8 @@ void ReadCommands()
     catch (IOException error) { Fail(error.Message); }
 }
 
-void Ready() => Emit(new { phase = "ready", windows = app.WindowCount });
+long[] Sequences() => views.Select(view => view.Saved.Sequence).ToArray();
+void Ready() => Emit(new { phase = "ready", windows = app.WindowCount, sequences = Sequences() });
 
 void Open(int id)
 {
@@ -174,7 +182,7 @@ void Tick()
         }
     if (mode == "idle" || sample.ElapsedMilliseconds >= 1000)
     {
-        Emit(new { phase = "sample", messages, dropped, latency_ms = latencies });
+        Emit(new { phase = "sample", messages, dropped, latency_ms = latencies, sequences = Sequences() });
         latencies.Clear();
         sample.Restart();
     }
