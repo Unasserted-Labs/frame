@@ -4,6 +4,7 @@ $root = Join-Path $env:RUNNER_TEMP ("Frame-" + [guid]::NewGuid().ToString("N"))
 $source = Join-Path $root 'published'
 $install = Join-Path $root 'installed app'
 $name = Split-Path $root -Leaf
+$key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\org.frame.${name}_is1"
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (!(Test-Path $iscc)) {
     choco install innosetup --yes --no-progress
@@ -16,9 +17,23 @@ function Build-Installer([string]$Version) {
     if ($LASTEXITCODE) { throw "Setup $Version compilation failed" }
 }
 function Invoke-TestProgram([string]$File, [string[]]$Options, [int]$ExpectedExit = 0) {
+    Write-Host "Running $(Split-Path $File -Leaf), expecting exit $ExpectedExit"
     $process = Start-Process -FilePath $File -ArgumentList $Options -PassThru
     if (!$process.WaitForExit(90000)) { $process.Kill(); throw "$File timed out" }
     if ($process.ExitCode -ne $ExpectedExit) { throw "$File exited with $($process.ExitCode), expected $ExpectedExit" }
+}
+function Remove-TestInstallation {
+    # Inno can select a new numeric suffix during an immediate reinstall.
+    $uninstaller = (Get-ItemPropertyValue -LiteralPath $key -Name UninstallString).Trim('"')
+    if ((Split-Path $uninstaller -Parent) -ne $install -or
+        (Split-Path $uninstaller -Leaf) -notmatch '^unins[0-9]+\.exe$') {
+        throw "Unexpected test uninstaller path $uninstaller"
+    }
+    Invoke-TestProgram $uninstaller $quiet
+    # The uninstaller finishes deleting its own image asynchronously.
+    for ($i = 0; $i -lt 100 -and (Test-Path -LiteralPath $uninstaller); $i++) {
+        Start-Sleep -Milliseconds 100
+    }
 }
 function Assert-Content([string]$Path, [string]$Expected) {
     if ((Get-Content -LiteralPath "$install\$Path" -Raw).Trim() -cne $Expected) {
@@ -74,7 +89,6 @@ try {
     # downgrade guard and an older installation without ownership information.
     Invoke-TestProgram "$root\Setup-1.9.0.exe" $installOptions 7
     Assert-Content 'wwwroot\current.txt' 'second'
-    $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\org.frame.${name}_is1"
     Remove-ItemProperty -LiteralPath $key -Name FrameFilesV1
     Invoke-TestProgram "$root\Setup-1.10.0.exe" $installOptions 7
     Assert-Content 'wwwroot\assets\unrelated.js' 'user'
@@ -83,7 +97,7 @@ try {
         $directory = Get-Item -LiteralPath "$install\retired-folder"
         if ($directory.LinkType -eq 'Junction') { $directory.Delete() }
     }
-    Invoke-TestProgram "$install\unins000.exe" $quiet
+    Remove-TestInstallation
 }
 if ((Test-Path "$install\Minimal.exe") -or (Test-Path "$install\wwwroot\assets\index-N9RW21.js")) {
     throw "Payload remained after uninstall"
@@ -97,6 +111,7 @@ try {
     Assert-Content 'wwwroot\assets\unrelated.js' 'user'
     Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
 } finally {
-    Invoke-TestProgram "$install\unins000.exe" $quiet
+    Remove-TestInstallation
 }
+if (Test-Path "$install\Minimal.exe") { throw "Reinstalled payload remained after uninstall" }
 Assert-Content 'wwwroot\assets\unrelated.js' 'user'
