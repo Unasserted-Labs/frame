@@ -24,6 +24,36 @@ public class ClosingTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LastForegroundCloseRechecksConsentAfterQuitting(bool titleBar)
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var view = ui.Open("notes", Page);
+            var native = Assert.Single(backend.Windows);
+            int checks = 0;
+            bool dirty = false;
+            view.Closing += (_, request) => request.Cancel = dirty;
+            ui.Quitting += (_, _) =>
+            {
+                if (++checks != 1) return;
+                ui.InvalidateQuit();
+                dirty = true;
+            };
+            Action close = titleBar ? native.UserClose : view.Close;
+            close();
+            Assert.False(view.IsClosed);
+            Assert.True(native.Visible);
+            dirty = false;
+            close();
+            Assert.True(view.IsClosed);
+            Assert.Equal(2, checks);
+        });
+    }
+
+    [Theory]
     [InlineData(CloseBehavior.Destroy)]
     [InlineData(CloseBehavior.Hide)]
     [InlineData(CloseBehavior.Adaptive)]

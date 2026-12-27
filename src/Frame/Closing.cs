@@ -64,9 +64,12 @@ public sealed partial class FrameApp
         deciding = true;
         try
         {
+            var revision = QuitRevision;
             if (!window.AllowsClose(reason)) return false;
-            if (reason == WindowCloseReason.Close && !background && windows.Count == 1 && !AllowsQuit())
-                return false;
+            // Closing the last foreground window is also a quit decision. Either
+            // callback can run a nested dispatcher turn that withdraws approval.
+            if (reason == WindowCloseReason.Close && !background && windows.Count == 1)
+                return AllowsQuit() && revision == QuitRevision && !window.IsClosed && !stopping;
             return !window.IsClosed && !stopping;
         }
         finally { deciding = false; }

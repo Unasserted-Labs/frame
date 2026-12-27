@@ -41,6 +41,8 @@ ui.Post(() =>
 
 FRAME ignores nested close and quit requests during a decision. If a handler throws, FRAME cancels the request and records the exception type through .NET tracing. Use `Closed` for cleanup after destruction.
 
+If a modal callback admits an edit during quit confirmation, call `ui.InvalidateQuit()` on the dispatcher before applying the edit. Both application quit and closing the last foreground window recheck that consent before proceeding. Use `request.Cancel` to veto an ordinary close or dismissal.
+
 The cancellation token passed to `Run`, loss of a desktop session owner and unhandled window failure are forced shutdown paths. Retention expiry and `ReleaseRetainedWindows()` can reclaim a dismissed view without another prompt. Protect a dirty view at dismissal and keep recoverable drafts outside the browser process. The hooks cannot prevent forced termination by the operating system.
 
 ## Graceful asynchronous shutdown
