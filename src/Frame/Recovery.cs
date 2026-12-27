@@ -14,7 +14,9 @@ public enum WindowFailureKind
     /// <summary>The required system web runtime is not installed. Install it before retrying.</summary>
     RuntimeMissing,
     /// <summary>The selected web runtime lacks a required capability. Update it before retrying.</summary>
-    RuntimeIncompatible
+    RuntimeIncompatible,
+    /// <summary>The document loaded but its frontend did not acknowledge startup in time.</summary>
+    FrontendTimeout
 }
 
 /// <summary>Failure details without sensitive document URLs or native error text.</summary>
@@ -37,21 +39,35 @@ public sealed partial class FrameWindow
     /// </summary>
     public event Action<WindowFailure>? Failed;
 
+    /// <summary>
+    /// Acknowledge the current document on the dispatcher. Call directly from a bound command
+    /// when the frontend is usable. Repeated calls are harmless. This does not affect browser startup.
+    /// </summary>
+    public void MarkFrontendReady()
+    {
+        _ = Handle;
+        // A modal callback may have pumped a full reload before its handler returns.
+        if (dispatcherRequest is { } request && request.Channel != documentChannel) return;
+        if (document != null && pending == null && deadline != null) StopDeadline();
+    }
+
     internal void Start()
     {
         configurationComplete = true;
         if (options.Panel == null)
-        {
-            long expected = ++attempt;
-            deadline = new Timer(_ => app.PostRequired(() =>
-            {
-                if (!IsClosed && expected == attempt)
-                    OnFailure(new(WindowFailureKind.StartupTimeout));
-            }), null, options.StartupTimeout, Timeout.InfiniteTimeSpan);
-        }
+            StartDeadline(options.StartupTimeout, WindowFailureKind.StartupTimeout);
         // Attach a new native view directly. Present would resume the failed view's
         // retention policy and cancel its eviction before this attachment succeeds.
         Handle.Show();
+    }
+
+    private void StartDeadline(TimeSpan timeout, WindowFailureKind kind)
+    {
+        long expected = ++attempt;
+        deadline = new Timer(_ => app.PostRequired(() =>
+        {
+            if (!IsClosed && expected == attempt) OnFailure(new(kind));
+        }), null, timeout, Timeout.InfiniteTimeSpan);
     }
 
     private void StopDeadline()
@@ -63,13 +79,21 @@ public sealed partial class FrameWindow
 
     private void OnCommit(Uri target)
     {
-        if (LastFailure == null) Loading(target);
+        if (LastFailure != null) return;
+        // Only a commit retires a loaded document. Keep timing the first load through redirects.
+        if (document != null) StopDeadline();
+        Loading(target);
     }
 
     private void OnLoaded(Uri target)
     {
         if (LastFailure != null) return;
-        if (committed && Allowed(target)) StopDeadline();
+        if (committed && Allowed(target))
+        {
+            StopDeadline();
+            if (options.FrontendTimeout is { } timeout)
+                StartDeadline(timeout, WindowFailureKind.FrontendTimeout);
+        }
         Loaded(target);
     }
 
@@ -82,8 +106,16 @@ public sealed partial class FrameWindow
         ++navigation;
         committed = false;
         pending = document = null;
+        bool revoke = failure.Kind == WindowFailureKind.FrontendTimeout && token != null;
         token = null;
         CancelRequests();
+        // A timed-out frontend can remain visible while the app decides how to recover.
+        // Release its pending calls, including pickers whose dispatch timers have stopped.
+        if (revoke)
+        {
+            try { native.Send(BridgeProtocol.Revoked(documentChannel)); }
+            catch (Exception error) { LifetimeErrors.Report("Unable to revoke the failed document ({0}).", error); }
+        }
         if (Failed is { } handler) handler(failure);
         else
         {

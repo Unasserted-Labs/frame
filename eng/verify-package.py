@@ -123,6 +123,21 @@ def verify_react_publish(project, output, env):
             raise SystemExit(f"Incorrect React asset cleanup in {folder}")
 
 
+def verify_missing_frontend(here, output, app, env):
+    # Omit only the entry script. The document and the FRAME bridge must still load.
+    script = output / "app.js" if app == "FreshHtml" else next((output / "wwwroot/assets").glob("index-*.js"))
+    backup = here / script.name
+    script.rename(backup)
+    try:
+        failed = run(["dotnet", output / (app + ".dll"), "--smoke"], cwd=here, env=env,
+                     capture_output=True, timeout=45)
+        if failed.returncode != 1 or b"FrontendTimeout" not in failed.stderr:
+            raise SystemExit(f"{app} did not detect a missing frontend script: {failed.returncode} {failed.stderr!r}")
+        print(f"Verified {app} detects a missing frontend script")
+    finally:
+        backup.rename(script)
+
+
 def verify_templates(here, env, version):
     # Keep the test install out of the developer's global template registry.
     isolated = dict(env, DOTNET_CLI_HOME=str(here / "cli"), DOTNET_GENERATE_ASPNET_CERTIFICATE="false")
@@ -148,6 +163,7 @@ def verify_templates(here, env, version):
         exe = app + (".exe" if os.name == "nt" else "")
         run([output / exe, "--smoke"], cwd=here, env=isolated, check=True, timeout=45)
         print(f"Started {app} from the template package")
+        verify_missing_frontend(here, output, app, isolated)
 
 
 def verify_declarations(here, env, version):

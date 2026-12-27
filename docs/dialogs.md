@@ -19,6 +19,21 @@ if (app.Features.HasFlag(Features.SaveFile))
 }
 ```
 
-Here `QueueExport` is the application's own export queue. Take a snapshot of the data before enqueueing, handle write failures in the worker and avoid returning sensitive paths to the page. The browser calls `await window.frameDesktop.call("exportNotes")` from an explicit user action.
+Here `QueueExport` is the application's own export queue. Take a snapshot of the data before enqueueing, handle write failures in the worker and avoid returning sensitive paths to the page. Call the command from an explicit user action.
+
+```js
+async function exportNotes() {
+  try {
+    const result = await window.frameDesktop.callDialog("exportNotes");
+    if (result === null) return "No destination selected";
+    return "Export queued";
+  } catch (error) {
+    if (error.code === "busy") return "Another operation is in progress";
+    return "Check export status before trying again";
+  }
+}
+```
+
+Once the host signals that it is opening a picker, the bridge stops the two-minute dispatch timer for that call. The user can leave the dialog open. A lost reply cannot establish whether the handler already queued an export. Check application state before repeating any operation with side effects. See [dispatcher commands](bridge.md#dispatcher-commands) for the error and compatibility rules.
 
 Launching a dialog enters a nested event loop. A cancelled dialog, a closed or replaced owner, a navigation accepted during the dialog, or a pending shutdown returns null. A vetoed navigation preserves the result. If application data can change without a navigation, capture its revision before the dialog and recheck it before writing. Avoid opening another dialog until the first completes. Custom providers can advertise `Features.Dialogs` for opening files and folders and separately implement `INativeWindow.ChooseSaveFile` and advertise `Features.SaveFile` for saving.

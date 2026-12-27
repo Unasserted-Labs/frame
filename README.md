@@ -17,7 +17,7 @@ Copy index.html to the output and enter Run from the process main thread. A fore
 With the .NET 10 SDK and [platform runtime](#build) installed, extract the **frame-universal-feed** artifact from the verified PR build into an empty folder. Open a terminal there. The included NuGet.Config points to the packages beside it.
 
 ```sh
-dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.20.nupkg
+dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.21.nupkg
 dotnet new frame-html -n MyApp
 dotnet run --project MyApp
 ```
@@ -31,6 +31,7 @@ For React, use `dotnet new frame-react -n MyApp` with Node.js 22 and npm, then r
 | Application | Package | Working example |
 |---|---|---|
 | One window with local files | `UnassertedLabs.Frame.Desktop` | [Minimal](samples/Minimal) |
+| A local editor with autosave and close protection | `UnassertedLabs.Frame.Desktop` | [Notes](samples/Notes) |
 | A frontend served by your .NET host | Desktop plus `UnassertedLabs.Frame.AspNetCore` | [React](samples/React) |
 | A background process with a native menu or flyout | `UnassertedLabs.Frame.Tray` | [Tray](samples/Tray) |
 | A native status panel that opens a web workspace | `UnassertedLabs.Frame.Desktop` | [Compact](samples/Compact) |
@@ -39,14 +40,14 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.20]" />
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.21]" />
   <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
 </ItemGroup>
 ```
 
 Bind commands in the window configuration callback. Load `FrameScript.Source` before the frontend entry point, then check `window.frameDesktop?.ready` or listen for `frame-ready`. The [package consumer](tests/PackageConsumer/Program.cs) shows a complete round trip. Give each window its own command list. FRAME does not require an HTTP server or a specific bundler.
 
-Use [BindAsync and frameDesktop.invoke](docs/bridge.md) for typed requests, cancellation, deadlines and concurrent calls. Keep short dispatcher operations such as native dialogs on `Bind`. An unknown authenticated legacy command resolves to null. Typed callers receive a structured error.
+Use [BindAsync and frameDesktop.invoke](docs/bridge.md) for typed requests, cancellation, deadlines and concurrent calls. Keep native dialogs on `Bind`. With [frameDesktop.callDialog](docs/dialogs.md), the user can take as long as needed to choose a file and the page can distinguish a null selection from a command error. Upgrade the host and [bridge script](docs/distribution.md#keep-the-bridge-in-sync) together.
 
 Use [host diagnostics](docs/bridge.md#diagnosing-a-failed-command) to see which command failed and why. You can opt into [strict JSON validation](docs/bridge.md#opting-in-to-strict-request-validation) per contract or [generate TypeScript declarations](docs/bridge.md#generating-typescript-declarations) from the same C# bindings. Neither requires a particular frontend.
 
@@ -82,7 +83,7 @@ ui.Open("reader", new WindowOptions("Reader", origin), window =>
 });
 ```
 
-Retry rebuilds the original window with fresh document authority and keeps its .NET bindings. Retrying a dismissed view waits for Show or Focus. Its existing eviction deadline still applies. An unhandled failure closes just that window and makes a normal loop exit return 1. An unavailable native host can still throw at startup. `StartupTimeout` defaults to one minute for the first document. Use your own readiness signal for frontend mounting.
+Retry rebuilds the original window with fresh document authority and keeps its .NET bindings. Retrying a dismissed view waits for Show or Focus. Its existing eviction deadline still applies. An unhandled failure closes just that window and makes a normal loop exit return 1. An unavailable native host can still throw at startup. `StartupTimeout` defaults to one minute for the first document. To detect a page that loads but never becomes usable, set [FrontendTimeout](docs/frontend.md) and call `window.MarkFrontendReady()` from a bound command. Both starters enable this check. It is off by default in FRAME.
 
 **Upgrading from dev.8** — Web storage defaults to `WebStorage.Ephemeral` on all platforms. Set `Storage = WebStorage.Persistent` for a window that needs the browser profile across launches, including apps that previously relied on Windows defaults. Use a unique app identity and stable origin. An ephemeral loopback port changes the origin. Private windows may share data in one session. Keep durable account data in your backend.
 
@@ -99,6 +100,7 @@ Install the .NET 10 SDK and Python 3.10 or later. Build on the target OS and arc
 ```sh
 dotnet test -c Release
 dotnet run -c Release --project samples/Minimal
+dotnet run -c Release --project samples/Notes
 dotnet run -c Release --project samples/Compact
 dotnet run -c Release --project samples/Multiple
 dotnet run -c Release --project samples/Tray
@@ -156,7 +158,7 @@ Use [window.TryEmit and frameDesktop.on](docs/bridge.md#sending-events-from-net)
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five runtime libraries, optional TypeScript generator and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.20-win-x64`. The combined CI feed uses `0.1.0-dev.20` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
+Run `python eng/pack.py` to build the five runtime libraries, optional TypeScript generator and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.21-win-x64`. The combined CI feed uses `0.1.0-dev.21` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
 
 To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md) and [paired performance](benchmarks). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
 

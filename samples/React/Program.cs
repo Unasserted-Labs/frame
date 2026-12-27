@@ -47,6 +47,7 @@ internal static class Program
         web.MapFrameScript();
 
         var smoke = args.Contains("--smoke");
+        var frontendTimeout = TimeSpan.FromSeconds(smoke ? 3 : 10);
         var verified = false;
         using var deadline = new CancellationTokenSource();
         if (smoke) deadline.CancelAfter(TimeSpan.FromSeconds(30));
@@ -71,6 +72,7 @@ internal static class Program
             {
                 var options = new WindowOptions("Folder picker", origin, 680, 460)
                 {
+                    FrontendTimeout = frontendTimeout,
 #if FRAME_DEVTOOLS
                     EnableDeveloperTools = args.Contains("--devtools"),
 #endif
@@ -80,9 +82,10 @@ internal static class Program
                 {
                     window.BindAsync("ping", AppJson.Default.Ping, AppJson.Default.Pong,
                         (request, _) => ValueTask.FromResult(new Pong(request.Message)));
-                    window.Bind("chooseFolder", () => window.Choose(Picker.Folder) ?? "");
+                    window.Bind("chooseFolder", () => window.Choose(Picker.Folder));
                     window.Bind("mounted", () =>
                     {
+                        window.MarkFrontendReady();
                         verified = true;
                         if (smoke) ui.Post(window.Close);
                         return "ok";
@@ -95,6 +98,7 @@ internal static class Program
             {
                 var options = new WindowOptions("FRAME shortcuts", new Uri(origin, "/flyout.html"), 360, 240)
                 {
+                    FrontendTimeout = frontendTimeout,
 #if FRAME_DEVTOOLS
                     EnableDeveloperTools = args.Contains("--devtools"),
 #endif
@@ -105,6 +109,7 @@ internal static class Program
                     // This document has no access to the workspace picker command.
                     view.Bind("mounted", () =>
                     {
+                        view.MarkFrontendReady();
                         verified = true;
                         if (smoke) ui.Post(ui.Exit);
                         return "ok";

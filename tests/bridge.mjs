@@ -215,6 +215,81 @@ function createPage(mode, timers, isChild = false) {
   return env;
 }
 
+// Advance only the JS clock. A picker can outlive the command deadline by hours.
+async function checkDialog(mode, timers) {
+  const env = createPage(mode, timers);
+  let clock = 0;
+  const alarms = new Set();
+  env.setTimeout = (fn, delay) => {
+    const alarm = { fn, when: clock + delay };
+    alarms.add(alarm);
+    return alarm;
+  };
+  env.clearTimeout = alarm => alarms.delete(alarm);
+  const advance = ms => {
+    clock += ms;
+    for (const alarm of alarms)
+      if (alarm.when <= clock && alarms.delete(alarm)) alarm.fn();
+  };
+  const channel = '58e74268-044c-4056-9578-99575dd447c8';
+  const send = reply => env.deliverRaw(JSON.stringify({ channel, ...reply }));
+  const api = env.frameDesktop;
+  await assert.rejects(api.callDialog('save'), { code: 'not_ready' });
+  send({ v: 1, token: 'A'.repeat(64) });
+  await assert.rejects(api.callDialog('bad name'), { code: 'invalid_command' });
+  for (const v of [1, 3]) {
+    const pick = v === 3 ? api.callDialog : api.call;
+    let complete = false;
+    const result = pick('save').then(value => { complete = true; return value; });
+    const { id, v: version } = env.sent.at(-1);
+    assert.equal(version, v);
+    const ordinary = api.call('other');
+    send({ v, id, dialog: true });
+    advance(3_600_000);
+    assert.equal(await ordinary, null);
+    assert.equal(complete, false);
+    send({ v, id, value: 'selected' });
+    assert.equal(await result, 'selected');
+
+    const dismissed = pick('save');
+    const next = env.sent.at(-1).id;
+    send({ v, id: next, dialog: true });
+    advance(121000);
+    send({ v, id: next, value: null });
+    assert.equal(await dismissed, null);
+  }
+  for (const error of ['handler_failed', 'unknown_command', 'busy', 'response_too_large']) {
+    const result = api.callDialog('read');
+    send({ v: 3, id: env.sent.at(-1).id, error });
+    await assert.rejects(result, { code: error });
+  }
+  const dropped = api.callDialog('save');
+  const id = env.sent.at(-1).id;
+  // No legitimate picker start. None of these should suppress the timeout.
+  send({ v: 3, id, dialog: true, channel: 'other' });
+  send({ v: 1, id, dialog: true });
+  send({ v: 3, id, dialog: true, extra: 1 });
+  send({ v: 3, id, dialog: 'true' });
+  const typed = api.invoke('run', {});
+  send({ v: 2, id: env.sent.at(-1).id, dialog: true });
+  advance(120000);
+  await assert.rejects(dropped, { code: 'timeout' });
+  await assert.rejects(typed, { code: 'timeout' });
+  const live = api.callDialog('save');
+  send({ v: 3, id: env.sent.at(-1).id, dialog: true });
+  send({ v: 1, revoked: true, channel: 'other' });
+  assert.equal(api.ready, true);
+  send({ v: 1, revoked: true });
+  await assert.rejects(live, { code: 'cancelled' });
+  assert.equal(api.ready, false);
+  send({ v: 1, token: 'D'.repeat(64) });
+  const stale = api.callDialog('save');
+  send({ v: 3, id: env.sent.at(-1).id, dialog: true });
+  send({ v: 1, token: 'B'.repeat(64), channel: 'next' });
+  await assert.rejects(stale, { code: 'cancelled' });
+  assert.equal(alarms.size, 0);
+}
+
 async function checkReload(mode, timers) {
   const oldChannel = '850bdd50-15dc-4eb4-85c1-633d75fff925';
   const newChannel = '73c8543c-52c4-4adc-a9f2-e03a6316a3ba';
@@ -254,6 +329,7 @@ for (const mode of ['webview2', 'webkit', 'absent']) {
           timers.add(setTimeout(() => reject(Error('No reply')), 2000)));
         await Promise.race([runInContext('(' + checkPage.toString() + ')()', env), timeout]);
         await Promise.race([checkReload(mode, timers), timeout]);
+        await Promise.race([checkDialog(mode, timers), timeout]);
       }
       console.log('PASS', mode, isChild ? 'child frame' : 'top frame');
     } finally {

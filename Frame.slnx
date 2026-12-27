@@ -4,6 +4,7 @@
     <Project Path="samples/Compact/Compact.csproj" />
     <Project Path="samples/Minimal/Minimal.csproj" />
     <Project Path="samples/Multiple/Multiple.csproj" />
+    <Project Path="samples/Notes/Notes.csproj" />
     <Project Path="samples/React/React.csproj" />
     <Project Path="samples/Tray/Tray.csproj" />
   </Folder>

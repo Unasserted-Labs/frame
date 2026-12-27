@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
 namespace Frame.TypeScript;
@@ -16,7 +17,8 @@ public sealed class TypeScriptBindings : IFrameBindings
     {
         ArgumentNullException.ThrowIfNull(handler);
         Validate(command);
-        commands.Add(command, $"  call(command: \"{command}\"): Promise<string | null>;");
+        commands.Add(command, $"  call(command: \"{command}\"): Promise<string | null>;\n" +
+            $"  callDialog(command: \"{command}\"): Promise<string | null>;");
     }
 
     /// <summary>Infer the JSON shapes from the same metadata used by BindAsync at runtime.</summary>
@@ -27,9 +29,11 @@ public sealed class TypeScriptBindings : IFrameBindings
         ArgumentNullException.ThrowIfNull(requestType);
         ArgumentNullException.ThrowIfNull(responseType);
         Validate(command);
-        var request = TypeScriptType.Format(requestType, input: true);
-        var reply = TypeScriptType.Format(responseType, input: false);
-        commands.Add(command, $"  invoke(command: \"{command}\", payload: {request}, options?: FrameInvokeOptions): Promise<{reply}>;");
+        var wideIntegers = new List<string>();
+        var request = TypeScriptType.Format(requestType, input: true, path => wideIntegers.Add($"request {path}"));
+        var reply = TypeScriptType.Format(responseType, input: false, path => wideIntegers.Add($"reply {path}"));
+        commands.Add(command, PrecisionWarning(wideIntegers) +
+            $"  invoke(command: \"{command}\", payload: {request}, options?: FrameInvokeOptions): Promise<{reply}>;");
     }
 
     /// <summary>Describe an event sent with TryEmit. This does not enable events on a window.</summary>
@@ -37,8 +41,10 @@ public sealed class TypeScriptBindings : IFrameBindings
     {
         ArgumentNullException.ThrowIfNull(type);
         Validate(name);
-        var value = TypeScriptType.Format(type, input: false);
-        events.Add(name, $"  on(name: \"{name}\", listener: (value: {value}) => void): () => void;");
+        var wideIntegers = new List<string>();
+        var value = TypeScriptType.Format(type, input: false, path => wideIntegers.Add($"event {path}"));
+        events.Add(name, PrecisionWarning(wideIntegers) +
+            $"  on(name: \"{name}\", listener: (value: {value}) => void): () => void;");
     }
 
     /// <summary>
@@ -59,6 +65,15 @@ public sealed class TypeScriptBindings : IFrameBindings
         if (declareWindow)
             lines.Add("declare global { interface Window { frameDesktop?: FrameDesktop; } }");
         return string.Join('\n', lines) + "\n";
+    }
+
+    private static string PrecisionWarning(List<string> paths)
+    {
+        if (paths.Count == 0) return "";
+        // JSON property names can include line breaks and even close a comment.
+        var locations = JsonEncodedText.Encode(string.Join(", ", paths)).ToString().Replace("*/", "*\\/");
+        return $"  /** Precision warning ({locations}): JavaScript numbers can round integers outside " +
+            "±9007199254740991. Use a string contract for exact IDs. */\n";
     }
 
     private static void Validate(string name)

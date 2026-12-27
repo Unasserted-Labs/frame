@@ -20,9 +20,7 @@ function FolderPicker() {
     setError("");
     setBusy(true);
     try {
-      const selection = await window.frameDesktop?.call("chooseFolder");
-      // A cancelled picker returns an empty string. A failed call returns null.
-      if (selection == null) throw new Error("Picker unavailable.");
+      const selection = await window.frameDesktop!.callDialog("chooseFolder");
       if (selection) setPath(selection);
     } catch {
       setError("Could not open the folder picker. Try again or restart the app.");

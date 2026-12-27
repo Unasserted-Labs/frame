@@ -85,6 +85,8 @@
     if (reply.event !== undefined) {
       if (reply.v === 2 && validName(reply.event) && Object.keys(reply).length === 4 &&
           Object.prototype.hasOwnProperty.call(reply, 'value')) emit(reply);
+    } else if (reply.v === 1 && reply.revoked === true && Object.keys(reply).length === 3) {
+      invalidate();
     } else if (reply.v === 1 && reply.resumed === true && Object.keys(reply).length === 3) {
       window.dispatchEvent(new Event('frame-resumed'));
     } else if (reply.v === 1 && typeof reply.confirm === 'string' && reply.confirm.length === 36 &&
@@ -100,7 +102,10 @@
     } else {
       const task = pending.get(reply.id);
       if (!task || task.version !== reply.v || Object.keys(reply).length !== 4) return;
-      if (reply.v === 2 && typeof reply.error === 'string') task.finish(reply.error);
+      // Pause the dispatch deadline only for a matching native picker. The final
+      // reply (or document invalidation) still owns the pending slot.
+      if (reply.v !== 2 && reply.dialog === true) clearTimeout(task.timer);
+      else if (reply.v !== 1 && typeof reply.error === 'string') task.finish(reply.error);
       else if (Object.prototype.hasOwnProperty.call(reply, 'value') &&
                (reply.v === 2 || reply.value === null || typeof reply.value === 'string'))
         task.finish(null, reply.value);
@@ -157,7 +162,7 @@
           catch { /* The host also enforces the deadline. */ }
         }
       }
-      pending.set(request.id, { version, finish, cancel, href: location.href });
+      pending.set(request.id, { version, finish, cancel, timer, href: location.href });
       signal?.addEventListener('abort', abort, { once: true });
       try { channel.sendMessage(raw); }
       catch { finish('transport_unavailable'); }
@@ -168,6 +173,7 @@
     get ready() { return Boolean(token); },
     on,
     call(command) { return send(1, command, undefined, 120000); },
+    callDialog(command) { return send(3, command, undefined, 120000); },
     invoke(command, payload, options = {}) {
       // Validate the options before allocating a request ID or touching the transport.
       try {

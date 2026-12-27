@@ -39,6 +39,7 @@ export interface FrameDesktop {
     listener: (value: Name extends keyof FrameEvents ? FrameEvents[Name] : unknown) => void
   ): () => void;
   call(command: string): Promise<string | null>;
+  callDialog(command: string): Promise<string | null>;
   invoke<Name extends string>(
     command: Name,
     payload: Command<NoInfer<Name>>["request"],

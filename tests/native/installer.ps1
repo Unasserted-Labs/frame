@@ -55,6 +55,7 @@ Set-Content "$source\wwwroot\retired.txt" 'old'
 Set-Content "$source\wwwroot\settings.json" '{}'
 Set-Content "$source\wwwroot\current.txt" 'first'
 Build-Installer '1.9.0'
+$original = (Get-FileHash -LiteralPath "$root\Setup-1.9.0.exe").Hash
 Remove-Item "$source\retired-folder" -Recurse
 Remove-Item "$source\wwwroot\assets\index-D7XP91.js", "$source\wwwroot\retired.txt", "$source\wwwroot\settings.json"
 Set-Content "$source\wwwroot\assets\index-N9RW21.js" 'new'
@@ -70,6 +71,7 @@ try {
     Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
     Set-Content "$install\wwwroot\assets\unrelated.js" 'user'
     Set-Content "$install\wwwroot\settings.json" '{"changed":true}'
+    Set-Content "$root\user-settings.json" '{"saved":true}'
 
     # A retired directory replaced with a junction must never be traversed.
     Move-Item "$install\retired-folder" "$root\outside"
@@ -87,8 +89,14 @@ try {
 
     # Inno returns 7 for a PrepareToInstall refusal. Exercise both the numeric
     # downgrade guard and an older installation without ownership information.
+    $ownership = Get-ItemPropertyValue -LiteralPath $key -Name FrameFilesV1
     Invoke-TestProgram "$root\Setup-1.9.0.exe" $installOptions 7
+    if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -cne '1.10.0' -or
+        (Get-ItemPropertyValue -LiteralPath $key -Name FrameFilesV1) -cne $ownership) {
+        throw 'Refused downgrade changed the registered release'
+    }
     Assert-Content 'wwwroot\current.txt' 'second'
+    Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
     Remove-ItemProperty -LiteralPath $key -Name FrameFilesV1
     Invoke-TestProgram "$root\Setup-1.10.0.exe" $installOptions 7
     Assert-Content 'wwwroot\assets\unrelated.js' 'user'
@@ -115,3 +123,25 @@ try {
 }
 if (Test-Path "$install\Minimal.exe") { throw "Reinstalled payload remained after uninstall" }
 Assert-Content 'wwwroot\assets\unrelated.js' 'user'
+
+# An intentional rollback uses the retained installer only after uninstalling the newer one.
+if ((Get-FileHash -LiteralPath "$root\Setup-1.9.0.exe").Hash -cne $original) { throw 'Rollback installer changed' }
+Invoke-TestProgram "$root\Setup-1.9.0.exe" $installOptions
+try {
+    if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -cne '1.9.0' -or
+        !(Get-ItemPropertyValue -LiteralPath $key -Name FrameFilesV1)) {
+        throw 'Rollback did not register the previous release'
+    }
+    Assert-Content 'wwwroot\assets\index-D7XP91.js' 'old'
+    Assert-Content 'wwwroot\current.txt' 'first'
+    Assert-Content 'wwwroot\assets\unrelated.js' 'user'
+    if (Test-Path "$install\wwwroot\assets\index-N9RW21.js") { throw 'Rollback mixed release assets' }
+    Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
+} finally {
+    Remove-TestInstallation
+}
+if (Test-Path "$install\Minimal.exe") { throw 'Rollback payload remained after uninstall' }
+Assert-Content 'wwwroot\assets\unrelated.js' 'user'
+if ((Get-Content -LiteralPath "$root\user-settings.json" -Raw).Trim() -cne '{"saved":true}') {
+    throw 'Upgrade, rollback or removal changed external user data'
+}

@@ -65,6 +65,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Policy
           "${run[@]}" dotnet run -c Release --no-build --project samples/Compact -- --smoke
+          "${run[@]}" dotnet run -c Release --no-build --project samples/Notes -- --smoke
       - name: Recover retained views and exercise typed commands, events and session quit
         shell: bash
         run: |
@@ -102,6 +103,7 @@ jobs:
           node-version: '22'
       - run: node tests/bridge.mjs
       - run: node tests/templates/html.mjs
+      - run: node tests/notes.mjs
       - name: Build the React sample
         run: |
           npm --prefix samples/React ci --no-audit
@@ -154,6 +156,17 @@ jobs:
           path: artifacts/runtime.ndjson
           if-no-files-found: error
       - run: python eng/pack.py
+      - uses: actions/checkout@v4
+        with:
+          ref: 4d246f06a189cfa32014763b7beb0a85e2e4dbd8
+          path: artifacts/previous
+      - name: Verify installation, upgrade from dev.20 and rollback
+        shell: bash
+        run: |
+          python artifacts/previous/eng/pack.py artifacts/previous-feed
+          run=()
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
+          "${run[@]}" python eng/verify-release.py --previous artifacts/previous-feed
       - if: runner.os == 'Linux'
         run: xvfb-run -a python eng/verify-package.py --templates
       - if: runner.os != 'Linux'
@@ -229,7 +242,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 8c138ddb53412bb2ac98d5809c86933f335ae927
+          ref: 4d246f06a189cfa32014763b7beb0a85e2e4dbd8
           path: artifacts/control
       - uses: actions/checkout@v4
         if: runner.os == 'macOS'

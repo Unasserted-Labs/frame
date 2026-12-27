@@ -16,6 +16,8 @@ ui.Open("notes", new WindowOptions("Notes", page), window =>
 });
 ```
 
+The example assumes the host knows about every edit. If the editor lives in the page, the last keystroke can race a host-side dirty flag. The [Notes sample](../samples/Notes) vetoes the first close, freezes the editor, saves its current contents and requests close again only after the save succeeds.
+
 If confirmation involves a worker or a web dialog, cancel **before** returning from the handler. Do not await a decision inside the handler. Keep one confirmation active per document, save the intended revision and check that it is still current before clearing the dirty flag. Use [ChooseSaveFile](dialogs.md) on the dispatcher if the user needs a destination. Leave the document dirty on cancellation or a write failure.
 
 After saving, post a new request to the dispatcher. It runs the checks again, including checks for changes made while the dialog was visible.

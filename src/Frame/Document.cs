@@ -13,7 +13,7 @@ public sealed partial class FrameWindow
     private Guid documentChannel;
     private Guid confirmation;
     private long lastRequest;
-    private bool busy;
+    private BridgeRequest? dispatcherRequest;
     private Uri? document, pending;
     private long navigation;
     private bool committed;
@@ -55,7 +55,7 @@ public sealed partial class FrameWindow
         if (!Allowed(target)) return false;
         navigation++;
         confirmation = default;
-        bool interrupted = busy || requests is { Count: > 0 };
+        bool interrupted = dispatcherRequest != null || requests is { Count: > 0 };
         CancelRequests();
         // Uri equality ignores the fragment. This is the same document even when several
         // anchors are followed between messages.
@@ -187,27 +187,28 @@ public sealed partial class FrameWindow
             DispatchAsyncCommand(request, command.Async);
             return;
         }
-        if (busy || command.Sync is not { } handler)
+        if (dispatcherRequest != null || command.Sync is not { } handler)
         {
             // A missing command or nested modal picker must not strand an authenticated caller.
-            SendReply(Failure(request, busy ? "busy" : "unknown_command"));
+            SendReply(Failure(request, dispatcherRequest != null ? "busy" : "unknown_command"));
             return;
         }
         var started = navigation;
-        busy = true;
+        dispatcherRequest = request;
         try
         {
             string? value = null;
             Exception? failure = null;
             try { value = handler(); }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException error) { failure = error; }
             catch (Exception error) { failure = error; }
             // A modal picker can pump a nested event loop. Re-check document lifetime after it returns.
             if (IsClosed || token != current || started != navigation) return;
-            if (failure != null) SendReply(Failure(request, "handler_failed", BridgeErrorStage.Handler, failure));
+            if (failure is OperationCanceledException) native.Send(BridgeProtocol.Error(request, "cancelled"));
+            else if (failure != null) SendReply(Failure(request, "handler_failed", BridgeErrorStage.Handler, failure));
             else if (BridgeProtocol.Reply(request, value) is { } reply) native.Send(reply);
             else SendReply(Failure(request, "response_too_large", BridgeErrorStage.Serialize));
         }
-        finally { busy = false; }
+        finally { dispatcherRequest = null; }
     }
 }

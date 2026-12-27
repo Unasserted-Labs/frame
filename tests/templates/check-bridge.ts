@@ -24,6 +24,7 @@ export async function checkTypes() {
     // @ts-expect-error The typed response exposes only the echo.
     pong.message;
     await bridge.call("customAction");
+    (await bridge.callDialog("chooseFolder"))?.toUpperCase();
     await bridge.invoke("search", { text: "runoff" }, { timeoutMs: 5000 });
     const entry = await bridge.invoke("lookup", { id: 42 }, { signal: new AbortController().signal });
     entry.title.toUpperCase();

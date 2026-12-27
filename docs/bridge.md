@@ -2,7 +2,7 @@
 
 Serve `FrameScript.Source` before the frontend entry point. Register commands during window configuration. Binding a command or setting `WindowOptions.EnableEvents = true` enables the document challenge and the `frame-ready` event. Each window has its own command list. Keep untrusted scripts and child frames out of privileged pages. See the [document policy](architecture.md).
 
-Every document load gets a fresh command token and a separate delivery channel. The host puts the channel on each `call` and `invoke` reply, including errors, and on events and resume notifications. The adapter checks the channel before matching the request ID and version. A reload can safely reuse ID 1 even if the provider still has a reply queued for the previous page. Resuming a retained page keeps its channel.
+Every document load gets a fresh command token and a separate delivery channel. The host puts the channel on each `call`, `callDialog` and `invoke` reply, including errors, and on events and resume notifications. The adapter checks the channel before matching the request ID and version. A reload can safely reuse ID 1 even if the provider still has a reply queued for the previous page. Resuming a retained page keeps its channel.
 
 Use `<FrameCopyBridge>true</FrameCopyBridge>` for local files, `web.MapFrameScript()` for ASP.NET Core, or serve `FrameScript.Source` directly. Each takes the script from the restored package. See [upgrading an HTML project](distribution.md#keep-the-bridge-in-sync). The adapter ignores challenges without a channel and drops unscoped replies from older hosts. If an older host supplies a channel only for events, commands may time out. Update any cached copy of the script alongside the host.
 
@@ -198,7 +198,7 @@ Commands outside the map return `Promise<unknown>`. Event listeners receive the 
 If you want the compiler to check command names and payloads against C#, install the optional package from the [same feed](distribution.md#try-the-pr-build). The Desktop package and both templates work without it. You can use a small .NET console project for generation so your application ships without tooling and the frontend can compile after the types exist.
 
 ```sh
-dotnet add package UnassertedLabs.Frame.TypeScript --version 0.1.0-dev.20
+dotnet add package UnassertedLabs.Frame.TypeScript --version 0.1.0-dev.21
 ```
 
 Share the [SearchCommands example](#opting-in-to-strict-request-validation) between the host and generator, for example by linking the same C# source file into both projects. In the host, pass `SearchCommands.Register` to `ui.Open("main", options, SearchCommands.Register)`. In the console project, use this `Program.cs`.
@@ -233,7 +233,7 @@ const search = window.frameDesktop as SearchDesktop | undefined;
 
 The generator uses the supplied JSON metadata for wire names, required constructor arguments, arrays, dictionaries and nullability. Reference replies may be null. Recursive references and shapes the exporter cannot describe can appear as `unknown`. String enum unions list the names from the JSON schema. If your converter allows numeric fallback, validate enum values before returning them or disable that fallback.
 
-These are compile-time declarations. The bridge script, serializer settings, business rules and application startup stay under your control. See the [standalone generator and strict TypeScript checks](../tests/TypeScriptConsumer).
+These are compile-time declarations. The bridge script, serializer settings, business rules and application startup stay under your control. See [numeric input, output and precision](typescript.md) and the [standalone generator and strict TypeScript checks](../tests/TypeScriptConsumer).
 
 ## Routes and larger transfers
 
@@ -245,4 +245,9 @@ For streaming or large payloads, use an application-owned endpoint. Keep API pat
 
 ## Dispatcher commands
 
-For a synchronous picker or a simple action, use `window.Bind("pick", () => window.Choose(Picker.File))` and `await frameDesktop.call("pick")`. This existing API accepts no arguments and returns a string or null. The page can have several calls outstanding, but the dispatcher runs these handlers serially. A nested picker request, unknown name, handler exception, timeout or cancellation resolves to null. Synchronous work already underway cannot be aborted. Prefer `BindAsync` and `invoke` when a caller must distinguish failure from a valid null result.
+Register a synchronous handler such as `window.Bind("pick", () => window.Choose(Picker.File))`. The dispatcher runs these handlers one at a time. Both page APIs take only a command name and resolve to the handler's string or null.
+
+- `await frameDesktop.callDialog("pick")` preserves a null selection and rejects with a `FrameError` on failure. Examples include `busy` for a nested dispatcher call, `unknown_command` for an unbound name and `handler_failed` for a handler exception.
+- `await frameDesktop.call("pick")` also resolves to null on failure, for compatibility.
+
+Both start with a 120-second dispatch deadline. When the handler opens [Choose or ChooseSaveFile](dialogs.md) on the same window, the host signals the matching request to stop its timer. That slot stays occupied until the reply or document invalidation. Other calls keep their deadlines. A timeout cannot abort synchronous code. Keep the handler short outside the picker and move slow work to `BindAsync` or an application queue. Deploy the host and script together.

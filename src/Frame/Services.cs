@@ -30,6 +30,7 @@ public sealed partial class FrameWindow
         if (!app.Features.HasFlag(Features.Dialogs)) throw new NotSupportedException();
         var owner = Handle;
         var started = navigation;
+        if (!AnnouncePicker(owner, started)) return null;
         var path = owner.Choose(picker);
         return PickerResult(owner, started, path);
     }
@@ -49,8 +50,19 @@ public sealed partial class FrameWindow
         // A modal picker pumps the dispatcher. Its owner may close or be replaced during retry.
         var owner = Handle;
         var started = navigation;
+        if (!AnnouncePicker(owner, started)) return null;
         var path = owner.ChooseSaveFile(suggestedName);
         return PickerResult(owner, started, path);
+    }
+
+    // A human decision has no command deadline. Only the current document's own
+    // synchronous call can pause its timer, never a concurrent typed request.
+    private bool AnnouncePicker(INativeWindow owner, long started)
+    {
+        if (dispatcherRequest is not { } request) return true;
+        if (token == null || request.Channel != documentChannel || pending != null) return false;
+        owner.Send(BridgeProtocol.DialogOpened(request));
+        return !IsClosed && ReferenceEquals(owner, native) && started == navigation && !app.IsStopping;
     }
 
     // The original window can survive while its document or application lifetime changes.

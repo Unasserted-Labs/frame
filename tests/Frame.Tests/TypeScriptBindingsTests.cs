@@ -23,6 +23,8 @@ public class TypeScriptBindingsTests
         api.Event("changed", BridgeJson.Default.Int32);
         var text = api.Generate();
         Assert.Contains("call(command: \"read\"): Promise<string | null>", text);
+        Assert.Contains("callDialog(command: \"read\"): Promise<string | null>", text);
+        Assert.DoesNotContain("callDialog(command: \"add\"", text);
         Assert.Contains("invoke(command: \"add\", payload: number, options?: FrameInvokeOptions): Promise<number>", text);
         Assert.Contains("on(name: \"changed\", listener: (value: number) => void): () => void", text);
         Assert.Contains("interface Window { frameDesktop?: FrameDesktop; }", text);

@@ -42,6 +42,11 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public TimeSpan Retention { get; init; } = TimeSpan.FromSeconds(5);
     /// <summary>Deadline for the first document, including browser initialization. Does not time frontend mounting.</summary>
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// Optional time after each document loads to call <see cref="FrameWindow.MarkFrontendReady"/>.
+    /// Disabled by default. Use a positive interval up to one day.
+    /// </summary>
+    public TimeSpan? FrontendTimeout { get; init; }
     /// <summary>Minimum width when resizing.</summary>
     public int MinWidth { get; init; } = 320;
     /// <summary>Minimum height when resizing.</summary>
@@ -107,6 +112,8 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
         ArgumentOutOfRangeException.ThrowIfLessThan(Height, MinHeight);
         if (StartupTimeout <= TimeSpan.Zero || StartupTimeout > TimeSpan.FromDays(1))
             throw new ArgumentOutOfRangeException(nameof(StartupTimeout));
+        if (FrontendTimeout <= TimeSpan.Zero || FrontendTimeout > TimeSpan.FromDays(1))
+            throw new ArgumentOutOfRangeException(nameof(FrontendTimeout));
         if (!Enum.IsDefined(Storage)) throw new ArgumentOutOfRangeException(nameof(Storage));
         if (!Enum.IsDefined(OnClose)) throw new ArgumentOutOfRangeException(nameof(OnClose));
         if (OnClose == CloseBehavior.Adaptive && (Retention <= TimeSpan.Zero || Retention > TimeSpan.FromDays(1)))
@@ -118,6 +125,7 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
         {
             if (EnableDeveloperTools) throw new ArgumentException("Panels have no WebView to inspect.", nameof(EnableDeveloperTools));
             if (EnableEvents) throw new ArgumentException("Panels have no document for events.", nameof(EnableEvents));
+            if (FrontendTimeout != null) throw new ArgumentException("Panels have no frontend to mount.", nameof(FrontendTimeout));
             ArgumentNullException.ThrowIfNull(Panel.Invoke);
             ArgumentException.ThrowIfNullOrWhiteSpace(Panel.Button);
             ArgumentNullException.ThrowIfNull(Panel.Text);

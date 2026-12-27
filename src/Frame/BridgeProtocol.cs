@@ -20,9 +20,10 @@ public static class FrameScript
 
 // Capture the host's channel at authentication. Workers must never read a newer document's channel.
 internal readonly record struct BridgeRequest(Guid Channel, long Id, string Command, JsonElement Payload = default,
-    int TimeoutMs = 0, long CancelId = 0, Guid Confirmation = default, bool HashChanged = false)
+    int TimeoutMs = 0, long CancelId = 0, Guid Confirmation = default, bool HashChanged = false, bool Dialog = false)
 {
     public bool Typed => TimeoutMs != 0;
+    public int Version => Dialog ? 3 : Typed ? 2 : 1;
 }
 
 // Keep JSON transport independent of the window and of any application command handlers.
@@ -42,7 +43,7 @@ internal static class BridgeProtocol
             using var data = JsonDocument.Parse(message, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = data.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
-                !root.TryGetProperty("v", out var version) || !version.TryGetInt32(out var v) || v is not (1 or 2) ||
+                !root.TryGetProperty("v", out var version) || !version.TryGetInt32(out var v) || v is not (1 or 2 or 3) ||
                 !root.TryGetProperty("id", out var number) || !number.TryGetInt64(out var id) ||
                 id <= lastRequest || id > 9_007_199_254_740_991L ||
                 !root.TryGetProperty("token", out var proof) || !proof.ValueEquals(token)) return false;
@@ -68,10 +69,10 @@ internal static class BridgeProtocol
 
             if (!root.TryGetProperty("command", out var name) || name.GetString() is not { } command ||
                 !ValidName(command)) return false;
-            if (v == 1)
+            if (v is 1 or 3)
             {
                 if (message.Length > 512 || root.GetPropertyCount() != 4) return false;
-                request = new(channel, id, command);
+                request = new(channel, id, command, Dialog: v == 3);
                 return true;
             }
             if (root.GetPropertyCount() != 6 || !root.TryGetProperty("payload", out var payload) ||
@@ -89,16 +90,19 @@ internal static class BridgeProtocol
 
     // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
     internal static string Challenge(string token, Guid channel) => Encode(channel, token, 0, null)!;
+    internal static string Revoked(Guid channel) => $$"""{"v":1,"channel":"{{channel}}","revoked":true}""";
     internal static string Resumed(Guid channel) => $$"""{"v":1,"channel":"{{channel}}","resumed":true}""";
     internal static string CancelThrough(Guid channel, long id) =>
         $$"""{"v":1,"channel":"{{channel}}","cancelThrough":{{id}}}""";
     internal static string Confirm(Guid channel, Guid nonce) =>
         $$"""{"v":1,"channel":"{{channel}}","confirm":"{{nonce}}"}""";
+    internal static string DialogOpened(in BridgeRequest request) =>
+        $$"""{"v":{{request.Version}},"channel":"{{request.Channel}}","id":{{request.Id}},"dialog":true}""";
     // A null return means the envelope exceeded the limit. A valid null value still has an envelope.
     internal static string? Reply(in BridgeRequest request, string? value) =>
-        value is { Length: > MaxMessageLength } ? null : Encode(request.Channel, null, request.Id, value);
+        value is { Length: > MaxMessageLength } ? null : Encode(request.Channel, null, request.Id, value, request.Version);
     internal static string Error(in BridgeRequest request, string error) =>
-        request.Typed ? $$"""{"v":2,"channel":"{{request.Channel}}","id":{{request.Id}},"error":"{{error}}"}"""
+        request.Version != 1 ? $$"""{"v":{{request.Version}},"channel":"{{request.Channel}}","id":{{request.Id}},"error":"{{error}}"}"""
             : Encode(request.Channel, null, request.Id, null)!;
 
     internal static string? Result<T>(in BridgeRequest request, T value, JsonTypeInfo<T> type) =>
@@ -124,13 +128,13 @@ internal static class BridgeProtocol
         return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : null;
     }
 
-    private static string? Encode(Guid channel, string? challenge, long id, string? value)
+    private static string? Encode(Guid channel, string? challenge, long id, string? value, int version = 1)
     {
         var data = new ArrayBufferWriter<byte>(128);
         using (var writer = new Utf8JsonWriter(data))
         {
             writer.WriteStartObject();
-            writer.WriteNumber("v", 1);
+            writer.WriteNumber("v", version);
             writer.WriteString("channel", channel);
             if (challenge != null) writer.WriteString("token", challenge);
             else
