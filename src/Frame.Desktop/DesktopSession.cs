@@ -178,13 +178,15 @@ public sealed partial class DesktopSession : IDisposable
         WatchPanel(TimeSpan.FromSeconds(10));
     }
 
+    private int panelRevision, checkedPanelRevision;
+    private bool WaitingForPanel => Volatile.Read(ref panelRevision) != checkedPanelRevision;
+
     internal void WatchPanel(TimeSpan grace)
     {
         if (tray is not { } panel) return;
         // GTK embedding and shell restarts can be transient. Only start a
         // timer on loss, and give each new interruption a full grace period.
-        int revision = 0;
-        panel.LostVisibility = () => _ = CheckAsync(Interlocked.Increment(ref revision));
+        panel.LostVisibility = () => _ = CheckAsync(Interlocked.Increment(ref panelRevision));
         if (!panel.IsVisible) panel.LostVisibility();
 
         async Task CheckAsync(int expected)
@@ -192,8 +194,9 @@ public sealed partial class DesktopSession : IDisposable
             await Task.Delay(grace).ConfigureAwait(false);
             lock (windows)
             {
-                if (disposed || quitAccepted || windows.Count != 0 || panel.IsVisible ||
-                    expected != Volatile.Read(ref revision)) return;
+                if (expected != Volatile.Read(ref panelRevision)) return;
+                checkedPanelRevision = expected;
+                if (disposed || quitAccepted || windows.Count != 0 || panel.IsVisible) return;
                 DesktopLog.Write(id, DesktopEvent.TrayUnavailable);
                 QuitIfEmpty();
             }

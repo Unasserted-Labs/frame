@@ -1,5 +1,13 @@
 namespace Frame;
 
+// A native provider only sees a new window once Show attaches it. Keep its
+// foreground loop alive while configuration can close the previous window.
+internal interface IWindowSetup
+{
+    void BeginWindowSetup();
+    void EndWindowSetup();
+}
+
 /// <summary>One application loop per process. Enter Run synchronously on the main thread.</summary>
 public sealed partial class FrameApp(IDesktopBackend backend, bool background = false)
 {
@@ -108,6 +116,8 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
         var window = new FrameWindow(this, backend.Create(options), options, () => windows.Remove(id));
         windows.Add(id, window);
         ++QuitRevision;
+        var setup = backend as IWindowSetup;
+        setup?.BeginWindowSetup();
         try
         {
             configure?.Invoke(window);
@@ -121,6 +131,7 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
             catch (Exception closeError) { throw new AggregateException(openError, closeError); }
             throw;
         }
+        finally { setup?.EndWindowSetup(); }
     }
 
     /// <summary>

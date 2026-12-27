@@ -30,6 +30,8 @@ public class SessionTrayTests
         session.WatchPanel(TimeSpan.FromMilliseconds(100));
 
         panel.SetVisible(false);
+        // The last renderer can go away during a shell restart.
+        Assert.False(session.QuitAfterRendererExit(0));
         panel.SetVisible(true);
         await Task.Delay(300);
         Assert.False(stopped.Task.IsCompleted);

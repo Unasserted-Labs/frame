@@ -40,7 +40,7 @@ public sealed partial class DesktopSession
 
     private bool QuitIfEmpty()
     {
-        if (windows.Count != 0 || tray?.IsVisible == true) return false;
+        if (windows.Count != 0 || tray?.IsVisible == true || WaitingForPanel) return false;
 
         // The departed renderer can invalidate the pending vote. Joining that vote
         // would strand a trayless owner. Recheck for a replacement before retrying.
@@ -57,7 +57,7 @@ public sealed partial class DesktopSession
         try { if (await active.ConfigureAwait(false)) return; }
         catch (Exception) { return; }
         lock (windows)
-            if (pendingQuit == active && (!onlyIfEmpty || (windows.Count == 0 && tray?.IsVisible != true)))
+            if (pendingQuit == active && (!onlyIfEmpty || (windows.Count == 0 && tray?.IsVisible != true && !WaitingForPanel)))
                 RequestQuit();
     }
 

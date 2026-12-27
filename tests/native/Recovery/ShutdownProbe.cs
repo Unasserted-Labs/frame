@@ -15,7 +15,9 @@ internal static class ShutdownProbe
             app.Run(ui =>
             {
                 var options = WindowOptions.ForPanel("Notes", new("Draft", "OK", () => { }));
-                var draft = ui.Open("draft", options);
+                // A sign-in window can close while its successor is still being configured.
+                var login = ui.Open("login", options);
+                var draft = ui.Open("draft", options, _ => login.Close());
                 draft.Closing += (_, e) => e.Cancel = !saved;
                 var tool = ui.Open("tool", options);
                 tool.Closed += () => throw cleanup;

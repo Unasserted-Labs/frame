@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Frame;
 
-internal sealed class NativeBackend : IDesktopBackend, IDispatcherOwner
+internal sealed class NativeBackend : IDesktopBackend, IDispatcherOwner, IWindowSetup
 {
     private static int active;
     private readonly string name;
@@ -24,6 +24,8 @@ internal sealed class NativeBackend : IDesktopBackend, IDispatcherOwner
     private Action? startup;
     private readonly LifetimeErrors errors = new();
     private bool background, stopping;
+    private int opening;
+    private bool closedDuringSetup;
     private bool userQuit;
     internal int QuitExitCode { get; set; }
     public event Func<bool>? QuitRequested;
@@ -85,6 +87,17 @@ internal sealed class NativeBackend : IDesktopBackend, IDispatcherOwner
     }
 
     public INativeWindow Create(WindowOptions options) => new NativeWindow(this, ++nextId, options);
+
+    public void BeginWindowSetup() => ++opening;
+
+    public void EndWindowSetup()
+    {
+        // A replacement can itself fail or open another window. Only the
+        // outermost call knows whether a foreground window survived.
+        if (--opening != 0 || !closedDuringSetup) return;
+        closedDuringSetup = false;
+        if (windows.Count == 0) Stop();
+    }
 
     internal void Open(ulong id, NativeWindow window)
     {
@@ -150,7 +163,11 @@ internal sealed class NativeBackend : IDesktopBackend, IDispatcherOwner
                     // The native window is already gone. Report its cleanup errors
                     // when Run returns without forcing unrelated windows to exit.
                     errors.Attempt(closed.Destroyed);
-                    if (!background && windows.Count == 0) Stop();
+                    if (!background && windows.Count == 0)
+                    {
+                        if (opening == 0) Stop();
+                        else closedDuringSetup = true;
+                    }
                 }
                 break;
             default:
