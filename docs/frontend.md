@@ -63,4 +63,18 @@ window.Failed += failure =>
 
 `Retry` keeps the bindings and opens the original page with fresh startup and frontend deadlines. A dismissed window waits until the next `Show` or `Focus` and remains eligible for eviction. When handling failures yourself, set your application's exit status if needed.
 
-The [HTML](../templates/content/Html/Program.cs) and [React](../templates/content/React/Program.cs) starters allow ten seconds after load. Both show a native error panel on failure. Run `dotnet run -- --smoke` in either generated project for a three-second mount deadline, an automatic close and a nonzero exit on failure. If the diagnostic says `FrontendTimeout`, check the published assets, the [matching bridge script](distribution.md#keep-the-bridge-in-sync) and the browser console.
+## Try the starters' recovery prompt
+
+The [HTML](../templates/content/Html/Program.cs) and [React](../templates/content/React/Program.cs) starters allow ten seconds after load. Their shared [recovery code](../templates/content/Html/StarterRecovery.cs) uses a native panel that works without a WebView.
+
+- On the first page failure, choose **Retry** to replace the view or close the panel to exit. A fresh `mounted` call clears the failure status. The app offers one retry per run.
+- A second failure offers **Exit**. A missing or incompatible WebView2 Runtime goes straight to installation guidance and **Exit**.
+- Run `dotnet run -- --smoke` in either generated project for a three-second mount deadline. Smoke mode skips the prompt, closes the window and returns a nonzero status on failure.
+
+To try recovery in a generated HTML app, run `dotnet build`, temporarily rename `bin/Debug/net10.0/app.js`, then run `dotnet run --no-build`. When the prompt appears, restore the original filename and choose **Retry**. For an unexpected `FrontendTimeout`, check the published assets, the [matching bridge script](distribution.md#keep-the-bridge-in-sync) and the browser console.
+
+## Recover interrupted work
+
+A replacement document starts with fresh JavaScript state. A cancelled bridge call may already have changed a file or completed another operation. Check application state before retrying a write.
+
+[Notes](../samples/Notes/README.md#review-an-interrupted-save) keeps a draft snapshot in .NET until the file replacement succeeds. A new page can show that snapshot for review before any further writes. Run `dotnet run -c Release --project samples/Notes -- --interrupted` from the repository root to try both choices with disposable data.

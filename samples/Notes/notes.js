@@ -14,6 +14,7 @@ async function start() {
   const api = window.frameDesktop;
   const draft = document.getElementById("draft");
   const status = document.getElementById("status");
+  const review = document.getElementById("review");
   let timer;
   let closing = false;
   let writes = Promise.resolve();
@@ -30,13 +31,15 @@ async function start() {
 
   try {
     let text = "";
-    for (;;) {
-      const page = await readPage(api, text.length);
+    let page;
+    do {
+      page = await readPage(api, text.length);
       text += page.text;
-      if (page.last) break;
-    }
+    } while (!page.last);
+    let reviewing = page.interrupted;
     draft.value = text;
     draft.oninput = () => {
+      if (reviewing || closing) return;
       clearTimeout(timer);
       status.textContent = "Unsaved changes";
       timer = setTimeout(async () => {
@@ -49,6 +52,10 @@ async function start() {
     };
     api.on("flush", async () => {
       if (closing) return;
+      if (reviewing) {
+        status.textContent = "Resume editing or discard these edits before closing.";
+        return;
+      }
       closing = true;
       draft.readOnly = true;
       clearTimeout(timer);
@@ -63,7 +70,27 @@ async function start() {
       failed();
     });
     if (await api.call("mounted") !== "ok") throw new Error();
-    if (!closing) {
+    if (reviewing) {
+      // Restoring an interrupted save does not authorize another write.
+      status.textContent = "A save was interrupted. Review the unsaved edits above.";
+      review.hidden = false;
+      async function decide(command) {
+        if (closing || !reviewing) return;
+        closing = true;
+        if (await api.call(command) !== "ok") {
+          closing = false;
+          status.textContent = "Could not confirm your choice. Please try again.";
+          return;
+        }
+        if (command === "discardAndClose") return;
+        closing = reviewing = false;
+        review.hidden = true;
+        draft.readOnly = false;
+        status.textContent = "Unsaved changes";
+      }
+      document.getElementById("resume").onclick = () => decide("resume");
+      document.getElementById("discard").onclick = () => decide("discardAndClose");
+    } else if (!closing) {
       draft.readOnly = false;
       status.textContent = "Autosave enabled";
     }

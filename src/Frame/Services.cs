@@ -70,8 +70,22 @@ public sealed partial class FrameWindow
         !IsClosed && ReferenceEquals(native, owner) && started == navigation &&
         !app.IsStopping && app.QuitState == SessionQuitState.Running ? path : null;
 
-    /// <summary>Set page zoom. Values are clamped to 50–200 percent.</summary>
-    public void SetZoom(int percent) => Handle.SetZoom(Math.Clamp(percent, 50, 200));
-    /// <summary>Request or exit full screen on supported providers.</summary>
-    public void FullScreen(bool enabled) => Handle.FullScreen(enabled);
+    /// <summary>Set page zoom, including during configuration. Values are clamped to 50–200 percent.</summary>
+    public void SetZoom(int percent)
+    {
+        var handle = Handle;
+        percent = Math.Clamp(percent, 50, 200);
+        if (configurationComplete) handle.SetZoom(percent);
+        settings.Zoom = percent;
+        applying.Zoom = null;
+    }
+
+    /// <summary>Request or exit full screen. During configuration this takes effect after any resize.</summary>
+    public void FullScreen(bool enabled)
+    {
+        var handle = Handle;
+        if (configurationComplete) handle.FullScreen(enabled);
+        settings.FullScreen = enabled;
+        applying.FullScreen = null;
+    }
 }

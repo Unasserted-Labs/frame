@@ -17,7 +17,7 @@ Copy index.html to the output and enter Run from the process main thread. A fore
 With the .NET 10 SDK and [platform runtime](#build) installed, extract the **frame-universal-feed** artifact from the verified PR build into an empty folder. Open a terminal there. The included NuGet.Config points to the packages beside it.
 
 ```sh
-dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.21.nupkg
+dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.22.nupkg
 dotnet new frame-html -n MyApp
 dotnet run --project MyApp
 ```
@@ -40,7 +40,7 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.21]" />
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.22]" />
   <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
 </ItemGroup>
 ```
@@ -84,6 +84,8 @@ ui.Open("reader", new WindowOptions("Reader", origin), window =>
 ```
 
 Retry rebuilds the original window with fresh document authority and keeps its .NET bindings. Retrying a dismissed view waits for Show or Focus. Its existing eviction deadline still applies. An unhandled failure closes just that window and makes a normal loop exit return 1. An unavailable native host can still throw at startup. `StartupTimeout` defaults to one minute for the first document. To detect a page that loads but never becomes usable, set [FrontendTimeout](docs/frontend.md) and call `window.MarkFrontendReady()` from a bound command. Both starters enable this check. It is off by default in FRAME.
+
+For a renderer exit, inspect `failure.TerminationReason` when available. A provider can report a crash, a memory limit or an explicit termination. The value stays null when the engine provides no specific reason. Keep retry decisions in the app. See [recovery and interrupted work](docs/frontend.md).
 
 **Upgrading from dev.8** — Web storage defaults to `WebStorage.Ephemeral` on all platforms. Set `Storage = WebStorage.Persistent` for a window that needs the browser profile across launches, including apps that previously relied on Windows defaults. Use a unique app identity and stable origin. An ephemeral loopback port changes the origin. Private windows may share data in one session. Keep durable account data in your backend.
 
@@ -158,9 +160,9 @@ Use [window.TryEmit and frameDesktop.on](docs/bridge.md#sending-events-from-net)
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five runtime libraries, optional TypeScript generator and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.21-win-x64`. The combined CI feed uses `0.1.0-dev.21` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
+Run `python eng/pack.py` to build the five runtime libraries, optional TypeScript generator and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.22-win-x64`. The combined CI feed uses `0.1.0-dev.22` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
 
-To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md) and [paired performance](benchmarks). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
+To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md), [paired performance](benchmarks) and the short [endurance suite](benchmarks/Endurance/README.md). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
 
 ## License
 

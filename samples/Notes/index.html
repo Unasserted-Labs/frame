@@ -6,12 +6,17 @@
 <style>
   body { background: #f8f6ef; color: #25433d; margin: 2rem; font: 1rem/1.5 system-ui }
   label { display: block; font-size: 1.4rem; font-weight: 600 }
-  textarea { box-sizing: border-box; width: 100%; height: 65vh; padding: 1rem;
+  textarea { box-sizing: border-box; width: 100%; height: 55vh; padding: 1rem;
     margin: 1rem 0; color: inherit; border: 1px solid #9cafaa; font: inherit }
+  button { padding: .4rem .8rem; font: inherit; cursor: pointer }
 </style>
 <label for="draft">My draft</label>
 <textarea id="draft" maxlength="24000" readonly></textarea>
 <output id="status">Restoring draft…</output>
+<div id="review" hidden>
+  <button id="resume">Resume editing</button>
+  <button id="discard">Discard edits and close</button>
+</div>
 <script src="frame.js"></script>
 <script src="notes.js"></script>
 </html>

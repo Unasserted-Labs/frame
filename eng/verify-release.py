@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from packages import HOSTS, ROOT, VERSION, current_rid, local_version
 
-PREVIOUS = "0.1.0-dev.20"
+PREVIOUS = "0.1.0-dev.21"
 
 
 def publish(work, feed, rid, version, local):

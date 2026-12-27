@@ -72,10 +72,11 @@ var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
     {
         window.Failed += error =>
         {
-            Console.WriteLine($"Failure {error.Kind} HTTP {error.HttpStatusCode}");
+            Console.WriteLine($"Failure {error.Kind} HTTP {error.HttpStatusCode} reason {error.TerminationReason}");
             ++failures;
-            if ((failures == 1 && error is { Kind: WindowFailureKind.Navigation, HttpStatusCode: 503 }) ||
-                (interrupt && failures == 2 && error.Kind == WindowFailureKind.RendererExited))
+            if ((failures == 1 && error is { Kind: WindowFailureKind.Navigation, HttpStatusCode: 503, TerminationReason: null }) ||
+                (interrupt && failures == 2 && error is { Kind: WindowFailureKind.RendererExited, HttpStatusCode: null } &&
+                    (!OperatingSystem.IsLinux() || error.TerminationReason == RendererTerminationReason.Crashed)))
             {
                 if (failures == 1 && args.Contains("--persistent"))
                 {

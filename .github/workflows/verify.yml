@@ -13,7 +13,7 @@ jobs:
         # Exercise both supported Apple Silicon images across PR and main builds.
         os: [ubuntu-latest, windows-latest, "${{ github.event_name == 'pull_request' && 'macos-15' || 'macos-26' }}"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 30 || 15 }}
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 30 || 20 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -77,13 +77,32 @@ jobs:
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --shutdown
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --shutdown-errors
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --sibling-close
+      - run: python -m pip install psutil==7.2.2
+      - name: Check the WebKitGTK renderer exit reason and recovery
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a python tests/native/renderer.py
       - name: Isolate WebView2 renderer exits and profile creation failures
         if: runner.os == 'Windows'
         run: |
-          python -m pip install psutil==7.2.2
           python tests/native/renderer.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run -c Release --no-build --project tests/native/Recovery -- --blocked-profile
+      - name: Exercise real endurance workloads and watchdogs
+        shell: bash
+        run: |
+          python -m unittest discover -s benchmarks -p 'test_endurance*.py'
+          run=()
+          exe=Endurance
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=Endurance.exe; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
+          "${run[@]}" python benchmarks/endurance.py "benchmarks/Endurance/bin/Release/net10.0/$exe" --output artifacts/endurance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-endurance-${{ runner.os }}
+          path: artifacts/endurance/
+          if-no-files-found: warn
       - name: Check AppKit status item, actions and helper lifetime
         if: runner.os == 'macOS'
         run: |
@@ -158,9 +177,9 @@ jobs:
       - run: python eng/pack.py
       - uses: actions/checkout@v4
         with:
-          ref: 4d246f06a189cfa32014763b7beb0a85e2e4dbd8
+          ref: 206b8f8b59b831ff92367165f5fe518bd7a496c2
           path: artifacts/previous
-      - name: Verify installation, upgrade from dev.20 and rollback
+      - name: Verify installation, upgrade from dev.21 and rollback
         shell: bash
         run: |
           python artifacts/previous/eng/pack.py artifacts/previous-feed
@@ -242,7 +261,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 4d246f06a189cfa32014763b7beb0a85e2e4dbd8
+          ref: 206b8f8b59b831ff92367165f5fe518bd7a496c2
           path: artifacts/control
       - uses: actions/checkout@v4
         if: runner.os == 'macOS'

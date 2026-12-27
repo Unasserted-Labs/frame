@@ -12,6 +12,7 @@
   <ItemGroup>
     <Content Include="content/**/*" Exclude="**/bin/**;**/obj/**;**/node_modules/**;**/dist/**"
              Pack="true" PackagePath="content/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Update="content/Html/StarterRecovery.cs" PackagePath="content/Html/;content/React/" />
     <!-- Keep the example UI and dependency lockfile identical to the smoke-tested sample. -->
     <Content Include="../samples/React/index.html;../samples/React/main.tsx;../samples/React/desktop.ts;../samples/React/style.css;../samples/React/package.json;../samples/React/package-lock.json;../samples/React/tsconfig.json;../samples/React/dev.mjs;../samples/React/Development.cs"
              Pack="true" PackagePath="content/React/" />

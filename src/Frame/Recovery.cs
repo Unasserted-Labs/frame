@@ -19,10 +19,27 @@ public enum WindowFailureKind
     FrontendTimeout
 }
 
+/// <summary>Cause of an unexpected renderer exit, as reported by the web engine.</summary>
+public enum RendererTerminationReason
+{
+    /// <summary>The process crashed.</summary>
+    Crashed,
+    /// <summary>The process ran out of memory or exceeded its memory limit.</summary>
+    OutOfMemory,
+    /// <summary>The process was explicitly terminated.</summary>
+    Terminated,
+    /// <summary>The process could not start.</summary>
+    LaunchFailed
+}
+
 /// <summary>Failure details without sensitive document URLs or native error text.</summary>
 /// <param name="Kind">The failing operation.</param>
 /// <param name="HttpStatusCode">HTTP error status when supplied by the engine.</param>
-public sealed record WindowFailure(WindowFailureKind Kind, int? HttpStatusCode = null);
+public sealed record WindowFailure(WindowFailureKind Kind, int? HttpStatusCode = null)
+{
+    /// <summary>Cause of <see cref="WindowFailureKind.RendererExited"/> when known. Otherwise null.</summary>
+    public RendererTerminationReason? TerminationReason { get; init; }
+}
 
 public sealed partial class FrameWindow
 {
@@ -58,7 +75,7 @@ public sealed partial class FrameWindow
             StartDeadline(options.StartupTimeout, WindowFailureKind.StartupTimeout);
         // Attach a new native view directly. Present would resume the failed view's
         // retention policy and cancel its eviction before this attachment succeeds.
-        Handle.Show();
+        AttachView();
     }
 
     private void StartDeadline(TimeSpan timeout, WindowFailureKind kind)
@@ -97,18 +114,25 @@ public sealed partial class FrameWindow
         Loaded(target);
     }
 
-    private void OnFailure(WindowFailure failure)
+    private void DiscardDocument()
     {
-        if (IsClosed || LastFailure != null) return;
         StopDeadline();
-        LastFailure = failure;
+        applying = default;
         app.DocumentChanged();
         ++navigation;
         committed = false;
         pending = document = null;
-        bool revoke = failure.Kind == WindowFailureKind.FrontendTimeout && token != null;
+        confirmation = default;
         token = null;
         CancelRequests();
+    }
+
+    private void OnFailure(WindowFailure failure)
+    {
+        if (IsClosed || LastFailure != null) return;
+        LastFailure = failure;
+        bool revoke = failure.Kind == WindowFailureKind.FrontendTimeout && token != null;
+        DiscardDocument();
         // A timed-out frontend can remain visible while the app decides how to recover.
         // Release its pending calls, including pickers whose dispatch timers have stopped.
         if (revoke)
@@ -125,7 +149,8 @@ public sealed partial class FrameWindow
     }
 
     /// <summary>
-    /// Recreate the failed view from its original options, preserving bindings and event subscriptions.
+    /// Recreate the failed view from its original options, preserving bindings, event subscriptions
+    /// and the latest explicit resize, zoom and full screen requests.
     /// A dismissed view waits for Show or Focus and can still expire. If attachment
     /// throws, the next presentation retries within the original retention period.
     /// The replacement starts a new document. Use bounded retries and close on persistent failure.
@@ -154,15 +179,21 @@ public sealed partial class FrameWindow
         // A backend can signal Closed while unwinding a failed Show. The old
         // view still owns this window and its bindings until Show succeeds.
         bool closed = false;
-        void ClosedDuringShow() => closed = true;
+        void ClosedDuringShow()
+        {
+            closed = true;
+            if (ReferenceEquals(native, replacement)) applying = default;
+        }
         Subscribe(ClosedDuringShow);
         try { Start(); }
         catch
         {
             if (!IsClosed && ReferenceEquals(native, replacement))
             {
-                StopDeadline();
                 Unsubscribe();
+                // Show can load a document and start commands before a later
+                // setup request throws. Retire that document before rollback.
+                DiscardDocument();
                 native = previous;
                 LastFailure = failure;
                 retryOnPresent = deferred;

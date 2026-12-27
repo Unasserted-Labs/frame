@@ -449,6 +449,21 @@ void Window::bindBridge() {
         }).Get(), &token));
 }
 
+const char* terminationReason(ICoreWebView2ProcessFailedEventArgs* args) noexcept {
+    // Optional diagnostics must never turn an exit into a WebView operation failure.
+    ComPtr<ICoreWebView2ProcessFailedEventArgs2> details;
+    COREWEBVIEW2_PROCESS_FAILED_REASON reason{};
+    if (FAILED(args->QueryInterface(IID_PPV_ARGS(&details))) ||
+        FAILED(details->get_Reason(&reason))) return nullptr;
+    switch (reason) {
+        case COREWEBVIEW2_PROCESS_FAILED_REASON_CRASHED: return "crashed";
+        case COREWEBVIEW2_PROCESS_FAILED_REASON_OUT_OF_MEMORY: return "out-of-memory";
+        case COREWEBVIEW2_PROCESS_FAILED_REASON_TERMINATED: return "terminated";
+        case COREWEBVIEW2_PROCESS_FAILED_REASON_LAUNCH_FAILED: return "launch-failed";
+        default: return nullptr;
+    }
+}
+
 void Window::bindBrowserPolicy() {
     EventRegistrationToken token{};
     const auto weak = weak_from_this();
@@ -474,7 +489,7 @@ void Window::bindBrowserPolicy() {
                 if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
                     kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
                     w.ready = w.committed = false;
-                    loop->send(w.id, FRAME_RENDERER_EXITED);
+                    loop->send(w.id, FRAME_RENDERER_EXITED, nullptr, terminationReason(args));
                 }
             });
         }).Get(), &token));

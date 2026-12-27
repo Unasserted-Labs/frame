@@ -6,7 +6,7 @@ Start with the [combined packages](distribution.md). Use a fresh publish directo
 
 Keep a verified copy of the previous installer or bundle and a backup of user data. Stop the app before switching releases. Check that the previous version can still read data written by the update. If a migration is irreversible, test restoring the backup and account for changes made since the backup.
 
-To reproduce CI, use two trusted feeds in separate directories. From the current checkout, run the following with the dev.20 feed and a freshly built [current feed](distribution.md#build-and-verify-the-feed). Either feed can be a combined build or a local build for this host. On headless Linux, prefix the command with `xvfb-run -a`.
+To reproduce CI, use two trusted feeds in separate directories. From the current checkout, run the following with the dev.21 feed and a freshly built [current feed](distribution.md#build-and-verify-the-feed). Either feed can be a combined build or a local build for this host. On headless Linux, prefix the command with `xvfb-run -a`.
 
 ```sh
 python eng/verify-release.py --previous artifacts/previous-feed --feed artifacts/feed

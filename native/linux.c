@@ -286,8 +286,14 @@ static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const ch
 static void terminated(WebKitWebView *view, WebKitWebProcessTerminationReason reason, gpointer id)
 {
     (void)view;
-    (void)reason;
-    emit(id, FRAME_RENDERER_EXITED, NULL, NULL);
+    const char *detail = NULL;
+    switch (reason) {
+        case WEBKIT_WEB_PROCESS_CRASHED: detail = "crashed"; break;
+        case WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT: detail = "out-of-memory"; break;
+        case WEBKIT_WEB_PROCESS_TERMINATED_BY_API: detail = "terminated"; break;
+        default: break;
+    }
+    emit(id, FRAME_RENDERER_EXITED, NULL, detail);
 }
 
 static void message_received(WebKitUserContentManager *manager, WebKitJavascriptResult *result, gpointer id)

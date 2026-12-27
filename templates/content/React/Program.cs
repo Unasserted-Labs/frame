@@ -37,8 +37,7 @@ web.MapFrameScript();
 var name = typeof(Program).Assembly.GetName().Name!;
 var desktop = FrameDesktop.Create(name);
 var smoke = args.Contains("--smoke");
-var verified = false;
-var failed = false;
+var recovery = new StarterRecovery(name, smoke);
 using var deadline = new CancellationTokenSource();
 if (smoke) deadline.CancelAfter(TimeSpan.FromSeconds(30));
 var code = web.RunDesktopParallel(desktop, ui =>
@@ -55,27 +54,13 @@ var code = web.RunDesktopParallel(desktop, ui =>
     };
     ui.Open("main", options, view =>
     {
-        view.Failed += failure =>
-        {
-            failed = true;
-            var message = $"Window failed ({failure.Kind}).";
-            Console.Error.WriteLine(message);
-            if (!smoke) ui.Open("error", WindowOptions.ForPanel(name, new(message, "Close", ui.Exit)));
-            view.Close();
-        };
+        recovery.Configure(ui, view);
         view.BindAsync("ping", AppJson.Default.Ping, AppJson.Default.Pong,
             (request, _) => ValueTask.FromResult(new Pong(request.Message)));
         view.Bind("chooseFolder", () => view.Choose(Picker.Folder));
-        view.Bind("mounted", () =>
-        {
-            view.MarkFrontendReady();
-            verified = true;
-            if (smoke) ui.Post(view.Close);
-            return "ok";
-        });
     });
 }, deadline.Token);
-return failed || smoke && !verified ? 1 : code;
+return recovery.Failed ? 1 : code;
 
 record Ping(string Message);
 record Pong(string Echo);

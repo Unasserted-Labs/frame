@@ -1,4 +1,4 @@
-"""Run the Windows test in its own profile. Interrupt only this test's child renderers."""
+"""Interrupt only the isolated recovery app's child renderers."""
 from pathlib import Path
 import os
 import subprocess
@@ -13,7 +13,12 @@ def interrupt(app):
     renderers = []
     for child in instance.children(recursive=True):
         try:
-            if child.name().lower() == "msedgewebview2.exe" and "--type=renderer" in child.cmdline():
+            if sys.platform == "linux":
+                # The kernel truncates process names at 15 characters.
+                command = child.cmdline()
+                if command and Path(command[0]).name == "WebKitWebProcess":
+                    renderers.append(child)
+            elif child.name().lower() == "msedgewebview2.exe" and "--type=renderer" in child.cmdline():
                 renderers.append(child)
         except psutil.NoSuchProcess:
             continue
@@ -27,11 +32,14 @@ def interrupt(app):
             continue
 
 
-if sys.platform != "win32":
-    raise SystemExit("Requires a Windows desktop")
-exe = Path(__file__).parent / "Recovery/bin/Release/net10.0/Recovery.exe"
+if sys.platform not in ("win32", "linux"):
+    raise SystemExit("Requires a Windows or Linux desktop")
+exe = Path(__file__).parent / "Recovery/bin/Release/net10.0" / ("Recovery.exe" if sys.platform == "win32" else "Recovery")
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=profile)
+    if sys.platform == "win32":
+        env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=profile)
+    else:
+        env = dict(os.environ, XDG_DATA_HOME=profile, XDG_CACHE_HOME=profile)
     with subprocess.Popen([exe, "--interrupt"], env=env, stdout=subprocess.PIPE, text=True) as process:
         try:
             for line in process.stdout:

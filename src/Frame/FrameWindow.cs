@@ -11,6 +11,16 @@ public sealed partial class FrameWindow : IFrameBindings
     private readonly WindowOptions options;
     internal WindowOptions Options => options;
 
+    // Remember only explicit requests. A replacement gets the latest values,
+    // while showing an existing window leaves user adjustments alone.
+    private struct ViewSettings
+    {
+        public (int Width, int Height)? Size;
+        public int? Zoom;
+        public bool? FullScreen;
+    }
+    private ViewSettings settings, applying;
+
     /// <summary>True after native destruction or application shutdown.</summary>
     public bool IsClosed { get; private set; }
 
@@ -97,8 +107,43 @@ public sealed partial class FrameWindow : IFrameBindings
     /// <summary>Reveal the window, cancel expiry and request keyboard focus.</summary>
     public void Focus() => Present(true);
 
-    /// <summary>Request a new size subject to platform constraints.</summary>
-    public void Resize(int width, int height) => Handle.Resize(width, height);
+    /// <summary>Request a size subject to platform constraints. During configuration the last size wins.</summary>
+    public void Resize(int width, int height)
+    {
+        var handle = Handle;
+        if (configurationComplete) handle.Resize(width, height);
+        settings.Size = (width, height);
+        applying.Size = null;
+    }
+
+    private void AttachView()
+    {
+        var handle = Handle;
+        // Show can synchronously run a Ready handler. A newer request made
+        // there takes effect directly and clears its slot in this snapshot.
+        applying = settings;
+        handle.Show();
+        bool Current() => !IsClosed && !app.IsStopping && ReferenceEquals(handle, native);
+        try
+        {
+            // Set the windowed bounds before full screen saves them for restoration.
+            if (applying.Size is { } size && Current()) handle.Resize(size.Width, size.Height);
+            if (applying.Zoom is { } zoom && Current()) handle.SetZoom(zoom);
+            if (applying.FullScreen is { } full && Current()) handle.FullScreen(full);
+        }
+        catch (Exception setupError)
+        {
+            // Show succeeded. Neither Open's detach nor Retry's rollback
+            // destroys an already attached native window.
+            if (Current())
+            {
+                try { handle.Close(); }
+                catch (Exception closeError) { throw new AggregateException(setupError, closeError); }
+            }
+            throw;
+        }
+        finally { applying = default; }
+    }
 
     /// <summary>Request destruction regardless of dismissal policy. Closing can cancel.</summary>
     public void Close()

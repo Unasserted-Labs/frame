@@ -136,6 +136,11 @@ var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
         ExternalLink = _ => { Console.WriteLine("Unexpected handoff"); Interlocked.Increment(ref forbidden); }
     }, window =>
     {
+        // Exercise all three before native attachment. Windows also creates
+        // the WebView2 controller asynchronously after this callback returns.
+        window.FullScreen(false);
+        window.Resize(800, 600);
+        window.SetZoom(125);
         window.Ready += () => ready++;
         window.Closed += () => closed++;
         window.Failed += error =>

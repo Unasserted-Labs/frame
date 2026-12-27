@@ -2,13 +2,17 @@ using Frame;
 using System.Text.Json.Serialization;
 
 var smoke = args.Contains("--smoke");
-var folder = smoke ? Directory.CreateTempSubdirectory("notes-").FullName :
+var demo = args.Contains("--interrupted") && !smoke;
+var folder = smoke || demo ? Directory.CreateTempSubdirectory("notes-").FullName :
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FrameNotes");
 Directory.CreateDirectory(folder);
 var path = Path.Combine(folder, "draft.txt");
 // This fixture cannot fit in one default JSON reply and straddles a surrogate pair.
 var fixture = smoke ? new string('日', 8191) + "🚲" + new string('日', 2809) : "";
 if (smoke) File.WriteAllText(path, fixture);
+// Demonstrate the review screen without touching a real draft.
+if (demo) File.WriteAllText(path, "The saved draft.");
+string? interrupted = demo ? "The saved draft.\nThese edits did not reach disk." : null;
 var file = new object();
 var saved = false;
 var failed = false;
@@ -22,6 +26,7 @@ var code = app.Run(ui => ui.Open("main", new WindowOptions("Notes", page, 760, 5
 }, window =>
 {
     var mounted = false;
+    var reviewing = false;
     var approved = false;
     var retried = false;
     WindowCloseReason? pending = null;
@@ -44,12 +49,12 @@ var code = app.Run(ui => ui.Open("main", new WindowOptions("Notes", page, 760, 5
         lock (file)
         {
             ct.ThrowIfCancellationRequested();
-            var text = File.Exists(path) ? File.ReadAllText(path) : "";
+            var text = interrupted ?? (File.Exists(path) ? File.ReadAllText(path) : "");
             if (text.Length > 24_000 || offset < 0 || offset > text.Length) throw new InvalidDataException();
             // Each UTF-16 unit needs at most six bytes when escaped, leaving room for the envelope.
             var end = Math.Min(text.Length, offset + 8192);
             if (end < text.Length && char.IsHighSurrogate(text[end - 1])) --end;
-            return ValueTask.FromResult(new Page(text[offset..end], end == text.Length));
+            return ValueTask.FromResult(new Page(text[offset..end], end == text.Length, interrupted != null));
         }
     });
     window.BindAsync("save", NotesJson.Default.String, NotesJson.Default.Boolean, (text, ct) =>
@@ -58,12 +63,15 @@ var code = app.Run(ui => ui.Open("main", new WindowOptions("Notes", page, 760, 5
         lock (file)
         {
             ct.ThrowIfCancellationRequested();
+            // A cancelled or failed write leaves one snapshot for the next document.
+            interrupted = text;
             var temp = Path.Combine(folder, Path.GetRandomFileName());
             try
             {
                 File.WriteAllText(temp, text);
                 ct.ThrowIfCancellationRequested();
                 File.Move(temp, path, overwrite: true);
+                interrupted = null;
                 saved = true;
             }
             finally { File.Delete(temp); }
@@ -73,21 +81,32 @@ var code = app.Run(ui => ui.Open("main", new WindowOptions("Notes", page, 760, 5
 
     window.Bind("mounted", () =>
     {
+        if (mounted) return "ok";
         window.MarkFrontendReady();
         mounted = true;
+        reviewing = Volatile.Read(ref interrupted) != null;
         if (smoke) ui.Post(window.Close);
+        return "ok";
+    });
+    window.Bind("resume", () =>
+    {
+        if (!mounted) return null;
+        reviewing = false;
         return "ok";
     });
     window.Closing += (_, request) =>
     {
         if (!mounted || approved) return;
         request.Cancel = true;
-        pending = request.Reason;
+        pending = reviewing ? null : request.Reason;
         window.TryEmit("flush", true, NotesJson.Default.Boolean);
     };
     window.Bind("finishClose", () =>
+        pending is { } reason && Volatile.Read(ref interrupted) == null ? Finish(reason) : null);
+    window.Bind("discardAndClose", () => mounted && reviewing ? Finish(WindowCloseReason.Close) : null);
+
+    string Finish(WindowCloseReason reason)
     {
-        if (pending is not { } reason) return null;
         pending = null;
         approved = true;
         try
@@ -97,16 +116,13 @@ var code = app.Run(ui => ui.Open("main", new WindowOptions("Notes", page, 760, 5
         }
         finally { approved = false; }
         return "ok";
-    });
+    }
 }), stop.Token);
-if (smoke)
-{
-    if (!saved || File.ReadAllText(path) != fixture || stop.IsCancellationRequested) code = 1;
-    Directory.Delete(folder, recursive: true);
-}
+if (smoke && (!saved || File.ReadAllText(path) != fixture || stop.IsCancellationRequested)) code = 1;
+if (smoke || demo) Directory.Delete(folder, recursive: true);
 return failed ? 1 : code;
 
-record Page(string Text, bool Last);
+record Page(string Text, bool Last, bool Interrupted);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Page))]

@@ -1,5 +1,7 @@
 # Desktop measurements
 
+For eight-hour workloads, repeated window destruction, renderer recovery and bounded memory pressure, see [automated endurance runs](Endurance/README.md).
+
 Run each pair on one otherwise idle Linux x64 machine with an isolated display. Install .NET 10 SDK, GTK 3, WebKitGTK 4.1, libnotify4, Python 3, Xvfb, xauth, openbox, x11-utils and xdotool. For tray actions install python-xlib 0.33. Run as a normal user. The XEmbed test owns the tray selection so never point it at your desktop.
 
 ```sh
@@ -46,7 +48,7 @@ The first process opened three windows in succession. PSS after closing each was
 
 ## Direct provider comparison
 
-Build the same samples/Background project twice on one machine. The comparison job pins [dev.20](https://github.com/Unasserted-Labs/frame/tree/4d246f06a189cfa32014763b7beb0a85e2e4dbd8). Keep the same release, RID and framework-dependent settings. In an isolated Python environment, install psutil 7.2.2.
+Build the same samples/Background project twice on one machine. The comparison job pins [dev.21](https://github.com/Unasserted-Labs/frame/tree/206b8f8b59b831ff92367165f5fe518bd7a496c2). Keep the same release, RID and framework-dependent settings. In an isolated Python environment, install psutil 7.2.2.
 
 ```sh
 python benchmarks/compare.py /path/to/before/Background /path/to/after/Background --pairs 6 --cycles 2 --idle 0.5 > compare.ndjson
@@ -88,4 +90,4 @@ On Windows, set `FRAME_FLYOUT_RESULTS` to an absolute output filename before run
 
 Run `python benchmarks/soak.py path/to/Background --cycles 100` with a published Background executable, Python 3.10+ and psutil. Each cycle opens a fresh browser view, waits for the page's command and 100 interop intervals, closes it, and samples the surviving process tree. The final row compares median settled memory in the first and last five cycles. An unreadable or unstable tree is omitted from those medians. Inspect raw samples and workload effects before drawing leak conclusions. The default is 30 cycles. The sample's explicit soak mode has a 24-hour safety deadline.
 
-The dev.21 workflow compares against native dev.20 at `4d246f0` with the same launch harness on Windows, macOS and Linux. Both builds use ephemeral storage by default. A reused profile denotes the directory, not persistent website data. On macOS the hosted runners deny access to unique memory. Record RSS for the host and its visible children. Shared pages can count more than once and WebKit services owned by the OS can be outside this process tree. Check the first launch separately. Windows private bytes, macOS RSS and Linux PSS are different counters.
+The dev.22 workflow compares against native dev.21 at `206b8f8` with the same launch harness on Windows, macOS and Linux. Both builds use ephemeral storage by default. A reused profile denotes the directory, not persistent website data. On macOS the hosted runners deny access to unique memory. Record RSS for the host and its visible children. Shared pages can count more than once and WebKit services owned by the OS can be outside this process tree. Check the first launch separately. Windows private bytes, macOS RSS and Linux PSS are different counters.

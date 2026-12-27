@@ -119,7 +119,17 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
     {
         HostEvent.LoadFailed => new(WindowFailureKind.Navigation,
             int.TryParse(detail, out var status) && status is >= 400 and <= 599 ? status : null),
-        HostEvent.RendererExited => new(WindowFailureKind.RendererExited),
+        HostEvent.RendererExited => new(WindowFailureKind.RendererExited)
+        {
+            TerminationReason = detail switch
+            {
+                "crashed" => RendererTerminationReason.Crashed,
+                "out-of-memory" => RendererTerminationReason.OutOfMemory,
+                "terminated" => RendererTerminationReason.Terminated,
+                "launch-failed" => RendererTerminationReason.LaunchFailed,
+                _ => null
+            }
+        },
         HostEvent.Failed when detail == "webview2-missing" => new(WindowFailureKind.RuntimeMissing),
         HostEvent.Failed when detail == "webview2-incompatible" => new(WindowFailureKind.RuntimeIncompatible),
         _ => new(WindowFailureKind.WebView)
