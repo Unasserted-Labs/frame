@@ -42,6 +42,11 @@ def collect(platforms, assets):
 def pack(feed, version, probe, assets):
     projects = ["Frame", "Frame.AspNetCore", "Frame.Tray", "Frame.Desktop"]
     if not probe:
+        config = feed / "NuGet.Config"
+        template = (ROOT / "eng/NuGet.Config.in").read_bytes()
+        for existing in feed.iterdir():
+            if existing.name.lower() == "nuget.config" and (existing != config or existing.read_bytes() != template):
+                raise SystemExit(f"Refusing to replace {existing}. Choose a separate feed directory.")
         projects.insert(1, "Frame.Native")
         projects.append("Frame.Templates")
     for project in projects:
@@ -59,6 +64,8 @@ def pack(feed, version, probe, assets):
                 expected = {f"runtimes/{rid}/native/{host}" for rid, host in HOSTS.items()}
                 if actual != expected:
                     raise SystemExit(f"Unexpected runtime assets in {package.name}: {actual}")
+    if not probe:
+        config.write_bytes(template)
     print(f"FRAME {version} built in {feed}")
 
 

@@ -445,7 +445,7 @@ static FRSurface *createSurface(uint64_t key, NSString *title, int width, int he
     return s;
 }
 
-int frame_open(uint64_t key, const frame_options *o) {
+static int openWebWindow(uint64_t key, const frame_options *o, BOOL developerTools) {
     if (!NSThread.isMainThread || !o || !o->source || o->width < o->min_width ||
         o->height < o->min_height || o->min_width < 1 || o->min_height < 1) return 0;
     uint64_t start = startTrace();
@@ -469,6 +469,7 @@ int frame_open(uint64_t key, const frame_options *o) {
         [config.userContentController addScriptMessageHandler:s name:@"frame"];
         s.web = [[WKWebView alloc] initWithFrame:s.window.contentView.bounds configuration:config];
         if (!s.web) { [s dispose]; return 0; }
+        if (@available(macOS 13.3, *)) s.web.inspectable = developerTools;
         traceStartup(start, key, "webkit-ready");
         s.web.navigationDelegate = s;
         s.web.UIDelegate = s;
@@ -496,6 +497,14 @@ int frame_open(uint64_t key, const frame_options *o) {
         traceStartup(start, key, "mapped");
         return 1;
     } @catch (NSException *error) { [s dispose]; return 0; }
+}
+
+int frame_open(uint64_t key, const frame_options *o) {
+    return openWebWindow(key, o, NO);
+}
+
+int frame_open_inspectable(uint64_t key, const frame_options *o) {
+    return openWebWindow(key, o, YES);
 }
 
 int frame_panel(uint64_t key, const char *title, const char *text, const char *action) {

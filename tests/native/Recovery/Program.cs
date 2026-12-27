@@ -65,6 +65,7 @@ var result = web.RunDesktop(FrameDesktop.Create("FrameRecovery"), ui =>
 {
     ui.Open("recovery", new("FRAME recovery", web.DesktopOrigin())
     {
+        EnableDeveloperTools = args.Contains("--developer-tools"),
         OnClose = CloseBehavior.Adaptive,
         Storage = args.Contains("--persistent") ? WebStorage.Persistent : WebStorage.Ephemeral
     }, window =>

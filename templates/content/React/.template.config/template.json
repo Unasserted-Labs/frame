@@ -6,6 +6,7 @@
   "name": "FRAME desktop with React",
   "shortName": "frame-react",
   "sourceName": "FrameStarter",
+  "sources": [{ "copyOnly": ["*.cs"] }],
   "preferNameDirectory": true,
   "tags": { "language": "C#", "type": "project" }
 }

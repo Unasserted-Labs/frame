@@ -60,6 +60,7 @@ static void exerciseTray(void) {
     assert(frame_open(1, &options));
     FRSurface *first = windows[@1];
     assert(!first.web.configuration.websiteDataStore.persistent);
+    if (@available(macOS 13.3, *)) assert(!first.web.inspectable);
     assert([first.window isKindOfClass:NSPanel.class]);
     NSEvent *escape = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
         timestamp:0 windowNumber:first.window.windowNumber context:nil characters:@"\e"
@@ -67,8 +68,9 @@ static void exerciseTray(void) {
     [first.window sendEvent:escape];
     assert(closed == 1);
     options.flyout = options.ephemeral = 0;
-    assert(frame_open(2, &options));
+    assert(frame_open_inspectable(2, &options));
     assert(windows[@2].web.configuration.websiteDataStore.persistent);
+    if (@available(macOS 13.3, *)) assert(windows[@2].web.inspectable);
     exerciseSavePanel(2);
     [NSApp terminate:nil];
     assert(quitRequests == 1 && running && closed == 1 && windows[@2].live);

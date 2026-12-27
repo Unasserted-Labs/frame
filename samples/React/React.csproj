@@ -2,10 +2,20 @@
   <PropertyGroup>
     <EnableDefaultContentItems>false</EnableDefaultContentItems>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">
+    <DefineConstants>$(DefineConstants);FRAME_DEVTOOLS</DefineConstants>
+    <_UseVite>$(FrameDevelopment)</_UseVite>
+  </PropertyGroup>
+  <!-- Keep publishes without a rebuild from picking up the development host. -->
+  <PropertyGroup Condition="'$(_UseVite)' == 'true'">
+    <DefineConstants>$(DefineConstants);FRAME_DEVELOPMENT</DefineConstants>
+    <IntermediateOutputPath>obj/FrameDevelopment/</IntermediateOutputPath>
+    <OutputPath>bin/FrameDevelopment/</OutputPath>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Frame.Desktop/Frame.Desktop.csproj" />
-    <Content Include="dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
+    <Content Include="dist/**/*" Condition="'$(_UseVite)' != 'true'" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

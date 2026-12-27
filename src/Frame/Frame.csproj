@@ -2,7 +2,11 @@
   <PropertyGroup>
     <Description>Desktop lifetime, window contracts and local document policy for .NET.</Description>
   </PropertyGroup>
-  <ItemGroup><EmbeddedResource Include="Frame.js" LogicalName="Frame.js" /></ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Frame.js" LogicalName="Frame.js" />
+    <None Update="Frame.js" Pack="true" PackagePath="buildTransitive/frame.js" />
+    <None Update="UnassertedLabs.Frame.targets" Pack="true" PackagePath="buildTransitive/" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Frame.Native" />
     <InternalsVisibleTo Include="Frame.Desktop" />

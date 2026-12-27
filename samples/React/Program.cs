@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Serialization;
 using Frame;
 
 internal static class Program
@@ -6,11 +7,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if !FRAME_DEVELOPMENT
         if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html")))
         {
             Console.Error.WriteLine("Run npm ci and npm run build in samples/React, then rebuild the .NET project.");
             return 1;
         }
+#endif
 
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -25,6 +28,11 @@ internal static class Program
         });
 
         var web = builder.Build();
+#if FRAME_DEVELOPMENT
+        if (!args.Contains("--dev")) throw new InvalidOperationException("Start this build with npm run dev.");
+        using var development = new Development(web);
+        development.MapPages();
+#else
         web.Use(async (context, next) =>
         {
             context.Response.Headers.ContentSecurityPolicy =
@@ -35,6 +43,7 @@ internal static class Program
         });
         web.UseDefaultFiles();
         web.UseStaticFiles();
+#endif
         web.MapFrameScript();
 
         var smoke = args.Contains("--smoke");
@@ -54,22 +63,29 @@ internal static class Program
 
         void Start(FrameApp ui)
         {
+#if FRAME_DEVELOPMENT
+            development.Start();
+#endif
             var origin = web.DesktopOrigin();
             void OpenWorkspace()
             {
                 var options = new WindowOptions("Folder picker", origin, 680, 460)
                 {
+#if FRAME_DEVTOOLS
+                    EnableDeveloperTools = args.Contains("--devtools"),
+#endif
                     MinWidth = 420, MinHeight = 380
                 };
                 ui.Open("main", options, window =>
                 {
-                    window.Bind("ping", () => "pong");
-                    window.Bind("chooseFolder", () => window.Choose(Picker.Folder));
+                    window.BindAsync("ping", AppJson.Default.Ping, AppJson.Default.Pong,
+                        (request, _) => ValueTask.FromResult(new Pong(request.Message)));
+                    window.Bind("chooseFolder", () => window.Choose(Picker.Folder) ?? "");
                     window.Bind("mounted", () =>
                     {
                         verified = true;
                         if (smoke) ui.Post(window.Close);
-                        return null;
+                        return "ok";
                     });
                 });
             }
@@ -79,6 +95,9 @@ internal static class Program
             {
                 var options = new WindowOptions("FRAME shortcuts", new Uri(origin, "/flyout.html"), 360, 240)
                 {
+#if FRAME_DEVTOOLS
+                    EnableDeveloperTools = args.Contains("--devtools"),
+#endif
                     FlyoutAnchor = icon.Bounds
                 };
                 ui.ToggleFlyout("shortcuts", options, view =>
@@ -114,3 +133,11 @@ internal static class Program
         }
     }
 }
+
+record Ping(string Message);
+record Pong(string Echo);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(Ping))]
+[JsonSerializable(typeof(Pong))]
+internal partial class AppJson : JsonSerializerContext;

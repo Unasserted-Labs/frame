@@ -4,7 +4,7 @@ Serve `FrameScript.Source` before the frontend entry point. Register commands du
 
 Every document load gets a fresh command token and a separate delivery channel. The host puts the channel on each `call` and `invoke` reply, including errors, and on events and resume notifications. The adapter checks the channel before matching the request ID and version. A reload can safely reuse ID 1 even if the provider still has a reply queued for the previous page. Resuming a retained page keeps its channel.
 
-Serve the script from the same FRAME build as the host. The adapter ignores challenges without a channel and drops unscoped replies from older hosts. If an older host supplies a channel only for events, commands may time out. Update any cached copy of the script alongside the host.
+Use `<FrameCopyBridge>true</FrameCopyBridge>` for local files, `web.MapFrameScript()` for ASP.NET Core, or serve `FrameScript.Source` directly. Each takes the script from the restored package. See [upgrading an HTML project](distribution.md#keep-the-bridge-in-sync). The adapter ignores challenges without a channel and drops unscoped replies from older hosts. If an older host supplies a channel only for events, commands may time out. Update any cached copy of the script alongside the host.
 
 ## Typed commands
 

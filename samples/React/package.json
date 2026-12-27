@@ -2,7 +2,11 @@
   "name": "frame-react-example",
   "private": true,
   "type": "module",
-  "scripts": { "build": "tsc --noEmit && vite build" },
+  "scripts": {
+    "dev": "dotnet run -c Debug -p:FrameDevelopment=true -- --dev",
+    "preview": "node dev.mjs",
+    "build": "tsc --noEmit && vite build"
+  },
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1"

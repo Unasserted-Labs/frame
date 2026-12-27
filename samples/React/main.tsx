@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { onDesktopReady } from "./desktop";
+import { connect } from "./desktop";
 import "./style.css";
 
 function FolderPicker() {
@@ -8,20 +8,24 @@ function FolderPicker() {
   const [busy, setBusy] = useState(false);
   const [path, setPath] = useState("");
 
-  useEffect(() => {
-    async function connect() {
-      if (await window.frameDesktop?.call("ping") !== "pong") return;
-      await window.frameDesktop?.call("mounted");
-      setConnected(true);
-    }
-    return onDesktopReady(connect);
-  }, []);
+  const [error, setError] = useState("");
+  const preview = !window.frameDesktop;
+
+  useEffect(() => connect(() => setConnected(true), setError, async desktop => {
+    const reply = await desktop.invoke("ping", { message: "hello" }, { timeoutMs: 5000 });
+    if (reply.echo !== "hello") throw new Error("Unexpected reply.");
+  }), []);
 
   async function choose() {
+    setError("");
     setBusy(true);
     try {
       const selection = await window.frameDesktop?.call("chooseFolder");
+      // A cancelled picker returns an empty string. A failed call returns null.
+      if (selection == null) throw new Error("Picker unavailable.");
       if (selection) setPath(selection);
+    } catch {
+      setError("Could not open the folder picker. Try again or restart the app.");
     } finally {
       setBusy(false);
     }
@@ -32,10 +36,14 @@ function FolderPicker() {
       <section className="w-full max-w-lg">
         <div className="flex items-center justify-between text-xs text-[#a5cbbe]">
           <span className="font-mono tracking-[0.18em]">FRAME / REACT</span>
-          <span role="status">{connected ? "Connected" : "Connecting…"}</span>
+          <span role="status">{preview ? "Browser preview" : connected ? "Connected" : error ? "Disconnected" : "Connecting…"}</span>
         </div>
         <h1 className="mt-8 text-3xl font-semibold tracking-tight">Folder picker</h1>
-        <p className="mt-2 text-sm text-[#b6cfc4]">Only the path appears here. No files are opened.</p>
+        <p className="mt-2 text-sm text-[#b6cfc4]">
+          {preview ? "The native folder picker is unavailable here. Run npm run dev to open the desktop app."
+            : "Only the path appears here. No files are opened."}
+        </p>
+        {error && <p role="alert" className="mt-2 text-sm text-red-200">{error}</p>}
         <output className="my-6 flex gap-3 rounded-xl border border-[#426357] bg-[#19352c] p-4">
           <svg viewBox="0 0 24 24" className="size-6 shrink-0 text-[#99efc5]"
             stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
@@ -57,4 +65,10 @@ function FolderPicker() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<FolderPicker />);
+// Keep one React root when Vite replaces this module.
+const root = import.meta.hot?.data.root ?? createRoot(document.getElementById("root")!);
+root.render(<FolderPicker />);
+if (import.meta.hot) {
+  import.meta.hot.data.root = root;
+  import.meta.hot.accept();
+}

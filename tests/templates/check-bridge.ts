@@ -17,6 +17,12 @@ export async function checkTypes() {
   // @ts-expect-error Events outside the map carry an unknown payload.
   bridge.on("custom", value => value.completed);
   try {
+    const pong = await bridge.invoke("ping", { message: "hello" });
+    pong.echo.toUpperCase();
+    // @ts-expect-error The starter's typed ping requires a string.
+    await bridge.invoke("ping", { message: 42 });
+    // @ts-expect-error The typed response exposes only the echo.
+    pong.message;
     await bridge.call("customAction");
     await bridge.invoke("search", { text: "runoff" }, { timeoutMs: 5000 });
     const entry = await bridge.invoke("lookup", { id: 42 }, { signal: new AbortController().signal });

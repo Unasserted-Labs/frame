@@ -46,7 +46,9 @@
     X(webkit_uri_response_get_uri) \
     X(webkit_user_content_manager_new) \
     X(webkit_user_content_manager_register_script_message_handler) \
+    X(webkit_web_inspector_show) \
     X(webkit_web_view_call_async_javascript_function) \
+    X(webkit_web_view_get_inspector) \
     X(webkit_web_view_get_settings) \
     X(webkit_web_view_get_uri) \
     X(webkit_web_view_load_uri) \

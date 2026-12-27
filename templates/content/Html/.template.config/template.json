@@ -6,6 +6,7 @@
   "name": "FRAME desktop with Html",
   "shortName": "frame-html",
   "sourceName": "FrameStarter",
+  "sources": [{ "copyOnly": ["*.cs"] }],
   "preferNameDirectory": true,
   "tags": { "language": "C#", "type": "project" }
 }

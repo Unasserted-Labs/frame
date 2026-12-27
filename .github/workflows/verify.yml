@@ -71,7 +71,7 @@ jobs:
           run=()
           if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a); fi
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery
-          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent
+          "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --persistent --developer-tools
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --session
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --shutdown
           "${run[@]}" dotnet run -c Release --no-build --project tests/native/Recovery -- --shutdown-errors
@@ -101,9 +101,11 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/bridge.mjs
+      - run: node tests/templates/html.mjs
       - name: Build the React sample
         run: |
           npm --prefix samples/React ci --no-audit
+          node tests/templates/check-dev.mjs samples/React
           npm --prefix samples/React run build
           dotnet build samples/React -c Release
       - if: runner.os == 'Linux'
@@ -159,7 +161,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: frame-development-feed-${{ runner.os }}
-          path: artifacts/feed/*.nupkg
+          path: |
+            artifacts/feed/*.nupkg
+            artifacts/feed/NuGet.Config
           if-no-files-found: error
 
   distribution:
@@ -187,7 +191,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: frame-universal-feed
-          path: artifacts/universal/*.nupkg
+          path: |
+            artifacts/universal/*.nupkg
+            artifacts/universal/NuGet.Config
           if-no-files-found: error
 
   compatibility:
@@ -223,7 +229,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: ed7c0a2091a79f66f48a065ffaaa199592a3705b
+          ref: 10175a1cb4ea423434d6816cd2d95623b397b5bd
           path: artifacts/control
       - uses: actions/checkout@v4
         if: runner.os == 'macOS'

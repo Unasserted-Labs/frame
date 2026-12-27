@@ -6,6 +6,25 @@ public class DocumentTests
 {
     private static readonly Uri Page = new("http://127.0.0.1:8080/");
 
+    [Fact]
+    public void DeveloperToolsAreOptInForWebWindowsAndDoNotEnableMessaging()
+    {
+        var options = new WindowOptions("Demo", Page);
+        Assert.False(options.EnableDeveloperTools);
+        var panel = WindowOptions.ForPanel("Status", new("Ready", "OK", () => { })) with { EnableDeveloperTools = true };
+        Assert.Throws<ArgumentException>(panel.Validate);
+
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.Open("inspect", options with { EnableDeveloperTools = true });
+            var view = Assert.Single(backend.Windows);
+            view.Load(Page);
+            Assert.Empty(view.Sent);
+            Assert.False(view.Navigate(new(Page, "/other")));
+        });
+    }
+
     private static (NativeWindow, NativeDispatcher, List<string>) QueuedWindow()
     {
         var backend = new NativeBackend("Test", false, () => true);

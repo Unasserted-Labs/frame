@@ -1,29 +1,40 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { onDesktopReady } from "./desktop";
+import { connect } from "./desktop";
 import "./style.css";
 
 function Shortcuts() {
   const [ready, setReady] = useState(false);
-  useEffect(() => {
-    async function mounted() {
-      setReady(await window.frameDesktop?.call("mounted") === "ok");
+  const [error, setError] = useState("");
+  useEffect(() => connect(() => setReady(true), setError), []);
+
+  async function run(command: "openWorkspace" | "dismiss") {
+    if (await window.frameDesktop?.call(command) !== "ok") {
+      setError("Desktop command failed. Try again.");
     }
-    return onDesktopReady(mounted);
-  }, []);
+  }
 
   return (
     <main className="min-h-screen bg-[#10221e] p-6 text-[#effbf4]">
       <p className="font-mono text-xs tracking-widest text-[#99efc5]">FRAME / REACT</p>
       <h1 className="mt-4 text-2xl font-semibold">Folder picker</h1>
-      <p className="mt-1 text-sm text-[#a5cbbe]">Choose a local folder in the workspace.</p>
+      {error ? <p role="alert" className="mt-1 text-sm text-red-200">{error}</p> :
+        <p className="mt-1 text-sm text-[#a5cbbe]">{window.frameDesktop
+          ? "Choose a local folder in the workspace."
+          : "Browser preview. Native commands unavailable."}</p>}
       <div className="mt-7 flex items-center gap-5 text-sm">
-        <button disabled={!ready} onClick={() => window.frameDesktop?.call("openWorkspace")}
+        <button disabled={!ready} onClick={() => run("openWorkspace")}
           className="rounded-lg bg-[#99efc5] px-4 py-2 font-semibold text-[#10221e]">Open workspace</button>
-        <button disabled={!ready} onClick={() => window.frameDesktop?.call("dismiss")}>Dismiss</button>
+        <button disabled={!ready} onClick={() => run("dismiss")}>Dismiss</button>
       </div>
     </main>
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Shortcuts />);
+// Keep one React root when Vite replaces this module.
+const root = import.meta.hot?.data.root ?? createRoot(document.getElementById("root")!);
+root.render(<Shortcuts />);
+if (import.meta.hot) {
+  import.meta.hot.data.root = root;
+  import.meta.hot.accept();
+}

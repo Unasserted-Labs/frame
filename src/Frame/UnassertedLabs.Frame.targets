@@ -1,0 +1,15 @@
+<Project>
+  <ItemGroup Condition="'$(FrameCopyBridge)' == 'true'">
+    <!-- Older HTML projects may still mark their local copy for distribution. -->
+    <None Update="frame.js" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+    <Content Update="frame.js" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+    <None Include="$(MSBuildThisFileDirectory)frame.js" Link="frame.js"
+          CopyToOutputDirectory="Always" CopyToPublishDirectory="Always"
+          ExcludeFromSingleFile="true" Pack="false" />
+  </ItemGroup>
+  <!-- Even with Always, the SDK can skip a publish copy when size and timestamp match. -->
+  <Target Name="FrameRefreshPublishedBridge" AfterTargets="PrepareForPublish"
+          Condition="'$(FrameCopyBridge)' == 'true' and Exists('$(PublishDir)frame.js')">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)frame.js" DestinationFolder="$(PublishDir)" />
+  </Target>
+</Project>

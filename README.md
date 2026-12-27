@@ -14,16 +14,17 @@ Copy index.html to the output and enter Run from the process main thread. A fore
 
 ## Start a new application
 
-Use the [package and template guide](docs/distribution.md) to extract the `frame-universal-feed` CI artifact and register it in a workspace NuGet.Config. From that workspace run the following commands with .NET 10 and Node 22.
+With the .NET 10 SDK and [platform runtime](#build) installed, extract the **frame-universal-feed** artifact from the verified PR build into an empty folder. Open a terminal there. The included NuGet.Config points to the packages beside it.
 
 ```sh
-dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.18.nupkg
-dotnet new frame-react -n MyApp
-cd MyApp
-dotnet run
+dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.19.nupkg
+dotnet new frame-html -n MyApp
+dotnet run --project MyApp
 ```
 
-Use `dotnet new frame-html` for a local page without Node or an HTTP server. Both templates use the same desktop host. For installation and signing see [Release an application](docs/release.md).
+This starter needs only local HTML and .NET. It gets the matching `frame.js` from NuGet at build time. For an existing project, [add the Desktop package](docs/distribution.md#add-frame-to-an-existing-project) directly.
+
+For React, use `dotnet new frame-react -n MyApp` with Node.js 22 and npm, then run `npm run dev` inside MyApp for live frontend updates. Both starters support `dotnet run -- --devtools` in Debug. [Development and inspection](docs/distribution.md#edit-and-inspect-a-running-application) covers browser preview, F12 on Windows and Linux, and Safari on macOS. See [Release an application](docs/release.md) for installation and signing.
 
 ## Choose your starting point
 
@@ -38,7 +39,7 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.18]" />
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.19]" />
   <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
 </ItemGroup>
 ```
@@ -153,7 +154,7 @@ Use [window.TryEmit and frameDesktop.on](docs/bridge.md#sending-events-from-net)
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.18-win-x64`. The combined CI feed uses `0.1.0-dev.18` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
+Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.19-win-x64`. The combined CI feed uses `0.1.0-dev.19` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
 
 To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md) and [paired performance](benchmarks). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
 

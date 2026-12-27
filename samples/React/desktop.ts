@@ -1,6 +1,8 @@
 // Extend this map with your BindAsync request and response types. Commands
 // outside the map accept arbitrary inputs and return unknown.
-export interface FrameCommands {}
+export interface FrameCommands {
+  ping: { request: { message: string }; response: { echo: string } };
+}
 
 // Map host event names to their JSON payloads. Unlisted events receive unknown.
 export interface FrameEvents {}
@@ -56,4 +58,40 @@ export function onDesktopReady(callback: () => void): () => void {
   if (window.frameDesktop?.ready) callback();
   else window.addEventListener("frame-ready", callback, { once: true });
   return () => window.removeEventListener("frame-ready", callback);
+}
+
+// Invoked on mount, including after a hot update. Missing native transport is
+// normal in the browser. A WebView that never gets its challenge is an error.
+export function connect(
+  connected: () => void,
+  failed: (message: string) => void,
+  handshake?: (desktop: FrameDesktop) => Promise<void>
+): () => void {
+  const desktop = window.frameDesktop;
+  if (!desktop) return () => {};
+
+  let active = true;
+  const timer = window.setTimeout(() => {
+    active = false;
+    failed("Desktop connection timed out. Restart the app to reconnect.");
+  }, 10000);
+  const unsubscribe = onDesktopReady(async () => {
+    if (!active) return;
+    try {
+      if (handshake) await handshake(desktop);
+      if (!active) return;
+      if (await desktop.call("mounted") !== "ok") throw new Error("Mount was not acknowledged.");
+      if (active) connected();
+    } catch (error) {
+      const reason = isFrameError(error) ? error.code : "Unexpected reply";
+      if (active) failed(`Desktop connection failed (${reason}). Restart the app to reconnect.`);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    unsubscribe();
+  };
 }

@@ -345,7 +345,15 @@ static gboolean deny_menu(WebKitWebView *view, WebKitContextMenu *menu, GdkEvent
     return TRUE;
 }
 
-int frame_open(uint64_t number, const frame_options *options)
+static gboolean inspect_key(WebKitWebView *view, GdkEventKey *event, gpointer unused)
+{
+    (void)unused;
+    if (event->keyval != GDK_KEY_F12 || (event->state & gtk_accelerator_get_default_mod_mask())) return FALSE;
+    web.webkit_web_inspector_show(web.webkit_web_view_get_inspector(view));
+    return TRUE;
+}
+
+static int open_web_window(uint64_t number, const frame_options *options, gboolean developer_tools)
 {
     gpointer id = key(number);
     if (!windows || stopping || !id || find(id) || !options || !options->source || !options->title) return 0;
@@ -364,7 +372,7 @@ int frame_open(uint64_t number, const frame_options *options)
         "user-content-manager", manager, "is-ephemeral", options->ephemeral != 0, NULL);
     g_object_unref(manager);
     WebKitSettings *settings = web.webkit_web_view_get_settings(view);
-    web.webkit_settings_set_enable_developer_extras(settings, FALSE);
+    web.webkit_settings_set_enable_developer_extras(settings, developer_tools);
     web.webkit_settings_set_disable_web_security(settings, FALSE);
     web.webkit_settings_set_allow_file_access_from_file_urls(settings, FALSE);
     web.webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
@@ -383,6 +391,7 @@ int frame_open(uint64_t number, const frame_options *options)
     g_signal_connect(view, "permission-request", G_CALLBACK(deny_permission), id);
     g_signal_connect(view, "run-file-chooser", G_CALLBACK(deny_file), id);
     g_signal_connect(view, "context-menu", G_CALLBACK(deny_menu), id);
+    if (developer_tools) g_signal_connect(view, "key-press-event", G_CALLBACK(inspect_key), NULL);
     GtkWidget *window = create_window(id, options->title, view);
     find(id)->trace_start = start;
     trace(id, "created");
@@ -401,6 +410,16 @@ int frame_open(uint64_t number, const frame_options *options)
     if (find(id)) gtk_widget_show_all(window);
     trace(id, "mapped");
     return 1;
+}
+
+int frame_open(uint64_t number, const frame_options *options)
+{
+    return open_web_window(number, options, FALSE);
+}
+
+int frame_open_inspectable(uint64_t number, const frame_options *options)
+{
+    return open_web_window(number, options, TRUE);
 }
 
 static void post_message(WebKitWebView *view, const char *message)

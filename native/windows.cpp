@@ -109,7 +109,7 @@ struct Window : std::enable_shared_from_this<Window> {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> web;
     UINT64 navigation = 0;
-    bool committed = false, ready = false, ephemeral = false;
+    bool committed = false, ready = false, ephemeral = false, developerTools = false;
     using Clock = std::chrono::steady_clock;
     Clock::time_point traceStart{};
 
@@ -138,7 +138,7 @@ struct Window : std::enable_shared_from_this<Window> {
 
 private:
     void configureWebView();
-    void bindFlyoutKeys();
+    void bindWindowKeys();
     void bindNavigation();
     void bindBridge();
     void bindBrowserPolicy();
@@ -260,7 +260,7 @@ void Window::configureWebView() {
     ComPtr<ICoreWebView2Settings4> settings;
     check(base.As(&settings));
     check(settings->put_AreHostObjectsAllowed(FALSE));
-    check(settings->put_AreDevToolsEnabled(FALSE));
+    check(settings->put_AreDevToolsEnabled(developerTools));
     check(settings->put_AreDefaultContextMenusEnabled(FALSE));
     check(settings->put_AreDefaultScriptDialogsEnabled(FALSE));
     check(settings->put_AreBrowserAcceleratorKeysEnabled(FALSE));
@@ -273,7 +273,7 @@ void Window::configureWebView() {
 
 // Controller.Close disconnects all the handlers together. Every registration
 // retains only a weak reference to its owning window.
-void Window::bindFlyoutKeys() {
+void Window::bindWindowKeys() {
     EventRegistrationToken token{};
     const auto weak = weak_from_this();
     // A focused WebView receives keys in its child HWND. Leave the COM
@@ -285,9 +285,15 @@ void Window::bindFlyoutKeys() {
                 COREWEBVIEW2_KEY_EVENT_KIND kind{};
                 check(args->get_VirtualKey(&key));
                 check(args->get_KeyEventKind(&kind));
-                if (key == VK_ESCAPE && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN) {
+                if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN) return;
+                if (w.flyout && key == VK_ESCAPE) {
                     check(args->put_Handled(TRUE));
                     PostMessageW(w.handle, WM_CLOSE, 0, 0);
+                } else if (w.developerTools && key == VK_F12) {
+                    // Allow only this shortcut, leaving browser accelerators disabled.
+                    ComPtr<ICoreWebView2AcceleratorKeyPressedEventArgs2> accelerator;
+                    check(args->QueryInterface(IID_PPV_ARGS(&accelerator)));
+                    check(accelerator->put_IsBrowserAcceleratorKeyEnabled(TRUE));
                 }
             });
         }).Get(), &token));
@@ -476,7 +482,7 @@ void Window::bindBrowserPolicy() {
 
 void Window::bind() {
     configureWebView();
-    if (flyout) bindFlyoutKeys();
+    if (flyout || developerTools) bindWindowKeys();
     bindNavigation();
     bindBridge();
     bindBrowserPolicy();
@@ -715,7 +721,8 @@ void panelControls(Window& w, const char* text, const char* action) {
     w.layout();
 }
 
-int openWindow(uint64_t id, const frame_options& o, const char* text, const char* action) {
+int openWindow(uint64_t id, const frame_options& o, bool developerTools,
+               const char* text = nullptr, const char* action = nullptr) {
     if (!loop || loop->stopping || !id || loop->windows.contains(id)) return 0;
     auto w = std::make_shared<Window>(id);
     w->source = wide(o.source);
@@ -725,6 +732,7 @@ int openWindow(uint64_t id, const frame_options& o, const char* text, const char
     w->panel = action != nullptr;
     w->flyout = o.flyout != 0;
     w->ephemeral = o.ephemeral != 0;
+    w->developerTools = developerTools;
     w->anchor = {o.x, o.y, o.anchor_right, o.anchor_bottom};
     const auto title = wide(o.title);
     loop->windows.emplace(id, w);
@@ -842,7 +850,12 @@ void frame_stop() {
 }
 
 int frame_open(uint64_t id, const frame_options* options) {
-    try { return options && options->source && openWindow(id, *options, nullptr, nullptr); }
+    try { return options && options->source && openWindow(id, *options, false); }
+    catch (...) { return 0; }
+}
+
+int frame_open_inspectable(uint64_t id, const frame_options* options) {
+    try { return options && options->source && openWindow(id, *options, true); }
     catch (...) { return 0; }
 }
 
@@ -854,7 +867,7 @@ int frame_panel(uint64_t id, const char* title, const char* text, const char* ac
         o.height = 220;
         o.min_width = 260;
         o.min_height = 180;
-        return action && openWindow(id, o, text, action);
+        return action && openWindow(id, o, false, text, action);
     } catch (...) { return 0; }
 }
 

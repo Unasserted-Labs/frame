@@ -6,18 +6,29 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">
+    <DefineConstants>$(DefineConstants);FRAME_DEVTOOLS</DefineConstants>
+    <_UseVite>$(FrameDevelopment)</_UseVite>
+  </PropertyGroup>
+  <!-- Keep publishes without a rebuild from picking up the development host. -->
+  <PropertyGroup Condition="'$(_UseVite)' == 'true'">
+    <DefineConstants>$(DefineConstants);FRAME_DEVELOPMENT</DefineConstants>
+    <IntermediateOutputPath>obj/FrameDevelopment/</IntermediateOutputPath>
+    <OutputPath>bin/FrameDevelopment/</OutputPath>
+  </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
     <PackageReference Include="UnassertedLabs.Frame.AspNetCore" Version="[$(FrameVersion)]" />
   </ItemGroup>
-  <Target Name="InstallFrontend" Inputs="package.json;package-lock.json" Outputs="node_modules/.package-lock.json">
+  <Target Name="InstallFrontend" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="package.json;package-lock.json" Outputs="node_modules/.package-lock.json">
     <Exec Command="npm ci --no-audit --no-fund" />
   </Target>
   <!-- Let Vite resolve its full dependency graph, including deleted files and public assets.
        Collect the new output before the SDK tracks files for incremental build/publish cleanup. -->
   <Target Name="BuildFrontend" BeforeTargets="AssignTargetPaths" DependsOnTargets="InstallFrontend"
-          Condition="'$(DesignTimeBuild)' != 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(_UseVite)' != 'true'">
     <Exec Command="npm run build" />
     <ItemGroup>
       <BuiltAsset Include="dist/**/*" />

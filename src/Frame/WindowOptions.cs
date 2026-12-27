@@ -58,6 +58,11 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public string? Icon { get; init; }
     /// <summary>Override the WebView user agent when supported.</summary>
     public string? UserAgent { get; init; }
+    /// <summary>
+    /// Allow local inspection of this web window during development. Defaults to false.
+    /// Press F12 on Windows or Linux, or use Safari's Develop menu on macOS 13.3 or later.
+    /// </summary>
+    public bool EnableDeveloperTools { get; init; }
     /// <summary>Choose how dismissal affects the document and its resources.</summary>
     public CloseBehavior OnClose { get; init; }
     /// <summary>Enable host events for a web window with no bound commands. Commands enable events automatically.</summary>
@@ -111,6 +116,7 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
             throw new ArgumentException("A web flyout needs nonempty icon bounds and no explicit position.", nameof(FlyoutAnchor));
         if (Panel != null)
         {
+            if (EnableDeveloperTools) throw new ArgumentException("Panels have no WebView to inspect.", nameof(EnableDeveloperTools));
             if (EnableEvents) throw new ArgumentException("Panels have no document for events.", nameof(EnableEvents));
             ArgumentNullException.ThrowIfNull(Panel.Invoke);
             ArgumentException.ThrowIfNullOrWhiteSpace(Panel.Button);

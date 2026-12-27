@@ -5,9 +5,14 @@
     <OutputType>WinExe</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <FrameCopyBridge>true</FrameCopyBridge>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">
+    <DefineConstants>$(DefineConstants);FRAME_DEVTOOLS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
-    <None Update="index.html;frame.js;app.js" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <None Update="index.html;app.js" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always"
+          ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

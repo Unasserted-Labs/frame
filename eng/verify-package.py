@@ -37,8 +37,17 @@ def verify_consumer(here, sample, env, version):
         run([output / exe], cwd=here, env=env, check=True, timeout=45)
 
 
-def verify_targets(here, sample, env, feed):
-    with ZipFile(feed / f"UnassertedLabs.Frame.Native.{VERSION}.nupkg") as package:
+def verify_missing_host(here, sample, env, version):
+    # A valid .NET RID that neither the local nor universal package ships.
+    result = run(["dotnet", "publish", "-c", "Release", "-m:1", "-r", "linux-arm64",
+                  "--self-contained", "false", "-p:UseAppHost=false", "-o", here / "missing",
+                  f"-p:FrameVersion={version}"], cwd=sample, env=env, capture_output=True, text=True)
+    if result.returncode == 0 or "FRAME001" not in result.stdout + result.stderr:
+        raise SystemExit("Expected a diagnostic for the missing native host.\n" + result.stdout + result.stderr)
+
+
+def verify_targets(here, sample, env):
+    with ZipFile(here / f"UnassertedLabs.Frame.Native.{VERSION}.nupkg") as package:
         for rid, host in HOSTS.items():
             output = here / rid
             run(["dotnet", "publish", "-c", "Release", "-m:1", "-r", rid, "--self-contained", "false",
@@ -55,14 +64,29 @@ def verify_html_publish(project, output, env):
     publish = ["dotnet", "publish", "-c", "Release", "-m:1", "-o", output]
     run(publish, cwd=project, env=env, check=True)
 
-    # Extracting an updated script from a package can preserve an older timestamp.
-    assets = [project / name for name in ("index.html", "frame.js", "app.js")]
+    if (project / "frame.js").exists():
+        raise SystemExit("HTML template must use the bridge from the restored package")
+    bridge = (ROOT / "src/Frame/Frame.js").read_bytes()
+    folders = (project / "bin/Release/net10.0", output)
+    for folder in folders:
+        script = folder / "frame.js"
+        if script.read_bytes() != bridge:
+            raise SystemExit(f"Incorrect packaged bridge in {folder}")
+        # Same size and timestamp as a prior build. The SDK can skip copying it.
+        stamp = script.stat()
+        script.write_bytes(b" " * len(bridge))
+        os.utime(script, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+    # Backdated edits to application-owned assets must also reach both outputs.
+    assets = [project / name for name in ("index.html", "app.js")]
     for asset in assets:
         earlier = asset.stat().st_mtime - 86400
         asset.write_bytes(asset.read_bytes() + b"\n")
         os.utime(asset, (earlier, earlier))
     run([*publish, "--no-restore"], cwd=project, env=env, check=True)
-    for folder in (project / "bin/Release/net10.0", output):
+    for folder in folders:
+        if (folder / "frame.js").read_bytes() != bridge:
+            raise SystemExit(f"Stale FRAME bridge in {folder}")
         for asset in assets:
             if (folder / asset.name).read_bytes() != asset.read_bytes():
                 raise SystemExit(f"Stale HTML asset {asset.name} in {folder}")
@@ -99,16 +123,25 @@ def verify_react_publish(project, output, env):
             raise SystemExit(f"Incorrect React asset cleanup in {folder}")
 
 
-def verify_templates(here, env, feed, version):
+def verify_templates(here, env, version):
     # Keep the test install out of the developer's global template registry.
     isolated = dict(env, DOTNET_CLI_HOME=str(here / "cli"), DOTNET_GENERATE_ASPNET_CERTIFICATE="false")
-    run(["dotnet", "new", "install", feed / f"UnassertedLabs.Frame.Templates.{version}.nupkg"],
+    run(["dotnet", "new", "install", here / f"UnassertedLabs.Frame.Templates.{version}.nupkg"],
         cwd=here, env=isolated, check=True)
     for name in ("Html", "React"):
         app = "Fresh" + name
         run(["dotnet", "new", "frame-" + name.lower(), "-n", app], cwd=here, env=isolated, check=True)
+        if "#if FRAME_DEVTOOLS" not in (here / app / "Program.cs").read_text(encoding="utf-8"):
+            raise SystemExit(f"Template engine stripped debug controls from {app}")
         output = here / (app + "-publish")
         if name == "React":
+            # Start from a fresh template with no dist or node_modules. Never
+            # leave a Vite-only DLL for a later ordinary publish --no-build.
+            run(["npm.cmd" if os.name == "nt" else "npm", "run", "dev", "--", "--smoke"],
+                cwd=here / app, env=isolated, check=True, timeout=120)
+            for folder in ("bin", "obj"):
+                if (here / app / folder / "Debug/net10.0" / f"{app}.dll").exists():
+                    raise SystemExit(f"Development build polluted {folder}/Debug")
             verify_react_publish(here / app, output, isolated)
         else:
             verify_html_publish(here / app, output, isolated)
@@ -121,27 +154,22 @@ def verify(args):
     feed = args.feed.resolve()
     universal = feed / f"UnassertedLabs.Frame.Native.{VERSION}.nupkg"
     version = VERSION if args.cross or universal.is_file() else local_version(current_rid())
-    with TemporaryDirectory() as temp:
+    with TemporaryDirectory(prefix="FRAME package test ") as temp:
+        # Reproduce extracting the CI artifact somewhere new. Exercise the
+        # shipped configuration without writing user-level package settings.
         here = Path(temp)
+        for package in feed.glob("*.nupkg"):
+            shutil.copy2(package, here)
+        shutil.copy2(feed / "NuGet.Config", here)
         sample = here / "consumer"
         shutil.copytree(ROOT / "tests/PackageConsumer", sample, ignore=shutil.ignore_patterns("bin", "obj"))
         env = dict(os.environ, NUGET_PACKAGES=str(here / "cache"), DOTNET_BUNDLE_EXTRACT_BASE_DIR=str(here / "extracted"))
-        (here / "NuGet.Config").write_text(f"""<configuration>
-          <packageSources>
-            <clear />
-            <add key="frame" value="{feed.as_uri()}" />
-            <add key="upstream" value="https://api.nuget.org/v3/index.json" />
-          </packageSources>
-          <packageSourceMapping>
-            <packageSource key="frame"><package pattern="UnassertedLabs.Frame*" /></packageSource>
-            <packageSource key="upstream"><package pattern="*" /></packageSource>
-          </packageSourceMapping>
-        </configuration>""", encoding="utf-8")
         verify_consumer(here, sample, env, version)
+        verify_missing_host(here, sample, env, version)
         if args.cross:
-            verify_targets(here, sample, env, feed)
+            verify_targets(here, sample, env)
         if args.templates:
-            verify_templates(here, env, feed, version)
+            verify_templates(here, env, version)
 
 
 if __name__ == "__main__":
