@@ -329,9 +329,10 @@ public sealed partial class DesktopSession : IDisposable
         var reopen = activate ?? channels.GetValueOrDefault(child)?.Activation.Reopen;
         Close(child);
         DesktopLog.Write(id, code is 0 or QuitRequested ? DesktopEvent.RendererClosed : DesktopEvent.RendererFailed);
-        if (code == 0 && reopen != null && !quitAccepted && pendingQuit is not { IsCompleted: false })
+        if (code == 0 && reopen != null && !quitAccepted)
         {
-            // Reap the old process before replacing it, even on a trayless desktop.
+            // Removing this participant invalidates any uncommitted vote. A
+            // replacement cannot inherit its consent or lose the activation.
             Open(role, reopen);
             return true;
         }

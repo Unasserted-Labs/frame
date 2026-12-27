@@ -22,6 +22,9 @@ public class SessionQuitTests
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "prepared")]
     private static extern ref Process? Prepared(DesktopSession session);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "windows")]
+    private static extern ref Dictionary<string, Process> Windows(DesktopSession session);
+
     [DllImport("libc", EntryPoint = "fcntl")]
     private static extern int GetPipeCapacity(int fd, int command);
 
@@ -70,6 +73,33 @@ public class SessionQuitTests
             child.Kill(); // Unblock a regressed writer before unwinding the test.
             throw;
         }
+    }
+
+    [Fact]
+    public async Task ExitedRendererDoesNotLoseActivationDuringAnInvalidatedVote()
+    {
+        using var session = new DesktopSession("Frame.Tests", background: false);
+        StopCallback(session) = () => { };
+        session.Ready();
+        var vote = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PendingQuit(session) = vote.Task;
+        var start = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c exit 0")
+            : new ProcessStartInfo("/usr/bin/true");
+        start.RedirectStandardInput = true;
+        start.CreateNoWindow = true;
+        using var original = Process.Start(start)!;
+        await original.WaitForExitAsync();
+        Assert.Equal(0, original.ExitCode);
+        Windows(session).Add("main", original);
+        int launches = 0;
+        session.Open("main", () =>
+        {
+            launches++;
+            throw new IOException("End the probe before launching another process.");
+        });
+        vote.SetResult(false);
+        Assert.Equal(1, launches);
     }
 
     [Fact]
