@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { connect } from "./desktop";
 import "./style.css";
 
@@ -32,7 +32,7 @@ function Shortcuts() {
 }
 
 // Keep one React root when Vite replaces this module.
-const root = import.meta.hot?.data.root ?? createRoot(document.getElementById("root")!);
+const root: Root = import.meta.hot?.data.root ?? createRoot(document.getElementById("root")!);
 root.render(<Shortcuts />);
 if (import.meta.hot) {
   import.meta.hot.data.root = root;

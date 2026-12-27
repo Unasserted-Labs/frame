@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { connect } from "./desktop";
 import "./style.css";
 
@@ -7,9 +7,9 @@ function FolderPicker() {
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [path, setPath] = useState("");
-
   const [error, setError] = useState("");
   const preview = !window.frameDesktop;
+  const status = preview ? "Browser preview" : connected ? "Connected" : error ? "Disconnected" : "Connecting…";
 
   useEffect(() => connect(() => setConnected(true), setError, async desktop => {
     const reply = await desktop.invoke("ping", { message: "hello" }, { timeoutMs: 5000 });
@@ -36,11 +36,12 @@ function FolderPicker() {
       <section className="w-full max-w-lg">
         <div className="flex items-center justify-between text-xs text-[#a5cbbe]">
           <span className="font-mono tracking-[0.18em]">FRAME / REACT</span>
-          <span role="status">{preview ? "Browser preview" : connected ? "Connected" : error ? "Disconnected" : "Connecting…"}</span>
+          <span role="status">{status}</span>
         </div>
         <h1 className="mt-8 text-3xl font-semibold tracking-tight">Folder picker</h1>
         <p className="mt-2 text-sm text-[#b6cfc4]">
-          {preview ? "The native folder picker is unavailable here. Run npm run dev to open the desktop app."
+          {preview
+            ? <>The native picker requires the desktop app. Stop the preview and run <code>npm run dev</code>.</>
             : "Only the path appears here. No files are opened."}
         </p>
         {error && <p role="alert" className="mt-2 text-sm text-red-200">{error}</p>}
@@ -66,7 +67,7 @@ function FolderPicker() {
 }
 
 // Keep one React root when Vite replaces this module.
-const root = import.meta.hot?.data.root ?? createRoot(document.getElementById("root")!);
+const root: Root = import.meta.hot?.data.root ?? createRoot(document.getElementById("root")!);
 root.render(<FolderPicker />);
 if (import.meta.hot) {
   import.meta.hot.data.root = root;

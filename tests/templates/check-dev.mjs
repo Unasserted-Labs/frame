@@ -30,6 +30,12 @@ async function start(args, check) {
   }
 }
 
+const invalid = spawnSync(process.execPath, ["dev.mjs", "https://example.org"], {
+  cwd, encoding: "utf8", timeout: 15000
+});
+assert.equal(invalid.status, 1);
+assert.match(invalid.stderr, /Expected a loopback desktop origin/);
+
 await start([], async () => {
   const html = await (await fetch(vite)).text();
   assert.match(html, /\/@vite\/client/);

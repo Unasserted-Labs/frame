@@ -3,7 +3,13 @@ import { createServer } from "vite";
 // The desktop host passes its own Kestrel origin. With no argument this is
 // just a browser preview. Only Kestrel serves the real FRAME client.
 const desktop = process.argv[2];
+if (desktop && !/^http:\/\/127\.0\.0\.1:\d+$/.test(desktop)) {
+  throw new Error("Expected a loopback desktop origin.");
+}
+
 const server = await createServer({
+  // Discovering the JSX runtime after the first request triggers a full page reload.
+  optimizeDeps: { include: ["react/jsx-dev-runtime"] },
   logLevel: desktop ? "error" : "info",
   server: {
     host: "127.0.0.1", port: 5173, strictPort: true,

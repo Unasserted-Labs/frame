@@ -73,6 +73,7 @@ export function connect(
   let active = true;
   const timer = window.setTimeout(() => {
     active = false;
+    unsubscribe();
     failed("Desktop connection timed out. Restart the app to reconnect.");
   }, 10000);
   const unsubscribe = onDesktopReady(async () => {
