@@ -10,9 +10,10 @@
     <NoDefaultExcludes>true</NoDefaultExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="content/**/*" Exclude="**/bin/**;**/obj/**;**/node_modules/**;**/dist/**"
+    <Content Include="content/**/*" Exclude="content/Html/StarterRecovery.cs;**/bin/**;**/obj/**;**/node_modules/**;**/dist/**"
              Pack="true" PackagePath="content/%(RecursiveDir)%(Filename)%(Extension)" />
-    <Content Update="content/Html/StarterRecovery.cs" PackagePath="content/Html/;content/React/" />
+    <!-- Explicit inclusion avoids carrying the wildcard's Html/ subdirectory into both templates. -->
+    <Content Include="content/Html/StarterRecovery.cs" Pack="true" PackagePath="content/Html/;content/React/" />
     <!-- Keep the example UI and dependency lockfile identical to the smoke-tested sample. -->
     <Content Include="../samples/React/index.html;../samples/React/main.tsx;../samples/React/desktop.ts;../samples/React/style.css;../samples/React/package.json;../samples/React/package-lock.json;../samples/React/tsconfig.json;../samples/React/dev.mjs;../samples/React/Development.cs"
              Pack="true" PackagePath="content/React/" />

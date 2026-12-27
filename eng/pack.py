@@ -60,6 +60,11 @@ def pack(feed, version, probe, assets):
         with ZipFile(package) as archive:
             if project != "Frame.Templates" and f"lib/net10.0/{project}.xml" not in archive.namelist():
                 raise SystemExit(f"Missing IntelliSense file in {package.name}")
+            if project == "Frame.Templates":
+                paths = sorted(name for name in archive.namelist() if name.endswith("/StarterRecovery.cs"))
+                expected = [f"content/{kind}/StarterRecovery.cs" for kind in ("Html", "React")]
+                if paths != expected:
+                    raise SystemExit(f"Unexpected recovery example paths in {package.name}: {paths}")
             if project == "Frame.Native" and assets:
                 actual = {name for name in archive.namelist() if name.startswith("runtimes/")}
                 expected = {f"runtimes/{rid}/native/{host}" for rid, host in HOSTS.items()}
