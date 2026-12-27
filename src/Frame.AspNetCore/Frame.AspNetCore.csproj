@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsPackable>true</IsPackable>
     <Description>Run FRAME with an owned .NET host and optional loopback ASP.NET Core server.</Description>
   </PropertyGroup>
   <ItemGroup>

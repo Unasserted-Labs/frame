@@ -11,10 +11,18 @@ var exit = app.Run(ui =>
         if (++loaded == 2) ui.Post(() =>
         {
             var first = ui.Open("one", new("First", page));
+            var second = ui.Open("two", new("Second", page));
+            var dirty = true;
+            second.Closing += (_, request) => request.Cancel = dirty;
+            second.Close();
+            ui.Exit();
+            if (ui.WindowCount != 2 || first.IsClosed || second.IsClosed)
+                throw new InvalidOperationException("A cancelled close or quit discarded a document.");
+            dirty = false;
             first.Hide();
             first.Focus();
             first.Close();
-            ui.Open("two", new("Second", page)).Close();
+            second.Close();
         });
         if (loaded == 3) ui.Post(w.Close);
     };

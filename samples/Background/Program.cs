@@ -4,7 +4,7 @@ using System.Text.Json;
 
 var app = FrameDesktop.Create("FrameBackground", background: true);
 var page = new Uri(Path.Combine(AppContext.BaseDirectory, "index.html"));
-using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+using var deadline = new CancellationTokenSource(args.Contains("--soak") ? TimeSpan.FromHours(24) : TimeSpan.FromMinutes(3));
 void Emit(object data) => Console.WriteLine(JsonSerializer.Serialize(data));
 var code = app.Run(ui =>
 {

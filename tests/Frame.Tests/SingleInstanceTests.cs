@@ -40,6 +40,33 @@ public class SingleInstanceTests
     }
 
     [PipeFact]
+    public void FailedActivationRejectsOnlyThatLaunchAndKeepsTheLeaseUsable()
+    {
+        string id = Guid.NewGuid().ToString();
+        int calls = 0;
+        using var owner = SingleInstance.Acquire(id, () =>
+        {
+            switch (Interlocked.Increment(ref calls))
+            {
+                case 1: throw new InvalidOperationException("Local app detail");
+                case 2: throw new IOException("Failed to load workspace");
+            }
+        });
+        Assert.NotNull(owner);
+        for (int i = 0; i < 2; i++)
+        {
+            var error = Assert.Throws<IOException>(() => SingleInstance.Acquire(id, () => { }));
+            Assert.Equal("The running instance could not complete activation.", error.Message);
+            Assert.Null(SingleInstance.AcquireQuietly(id, () => { }));
+        }
+        Assert.Null(SingleInstance.Acquire(id, () => { }));
+        Assert.Equal(3, Volatile.Read(ref calls));
+        owner.Dispose();
+        using var replacement = SingleInstance.Acquire(id, () => { });
+        Assert.NotNull(replacement);
+    }
+
+    [PipeFact]
     public void AnUnresponsiveOwnerCannotBlockAnotherLaunchIndefinitely()
     {
         var id = Guid.NewGuid().ToString();

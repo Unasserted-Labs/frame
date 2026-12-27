@@ -25,7 +25,7 @@ def emit(phase, **data):
 
 
 files = [p for p in exe.parent.rglob('*') if p.is_file()]
-for category, match in [('engine', r'^(Frame(\..+)?\.dll|PhotinoX.*|WebView2Loader.dll)$'), ('total', '.*')]:
+for category, match in [('engine', r'^(Frame(\..+)?\.dll|(lib)?frame_host\.(so|dll|dylib)|PhotinoX.*|WebView2Loader.dll)$'), ('total', '.*')]:
     selected = [p for p in files if re.fullmatch(match, p.name)]
     emit('distribution', category=category, extracted=sum(p.stat().st_size for p in selected),
          gzip=sum(len(gzip.compress(p.read_bytes(), mtime=0)) for p in selected))

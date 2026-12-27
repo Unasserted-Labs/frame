@@ -2,7 +2,12 @@ using Frame;
 
 using var exit = new ManualResetEventSlim();
 using var tray = FrameTray.Create("FRAME", [
-    new TrayMenuItem("Open", () => Console.WriteLine("Open")),
+    new TrayMenuItem("Open", () => Console.WriteLine("Open"))
+    {
+        Flyout = () => new TrayFlyout("Workspace ready", "Choose an action below.",
+            new TrayMenuItem("Open", () => Console.WriteLine("Open")),
+            new TrayMenuItem("Details", () => Console.WriteLine("Details")))
+    },
     new TrayMenuItem("Details", () => Console.WriteLine("Details")),
     new TrayMenuItem("Exit", exit.Set)
 ]);

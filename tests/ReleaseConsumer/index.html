@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Release check</title>
+<script src="frame.js"></script>
+<script>
+addEventListener("frame-ready", async () => {
+  if (await frameDesktop.call("version") === "$FRAME_VERSION") await frameDesktop.call("verified");
+});
+</script>

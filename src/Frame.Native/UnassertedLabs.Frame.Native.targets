@@ -1,0 +1,17 @@
+<Project>
+  <!-- Also distribute the license texts alongside single-file publishes. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Link="licenses/FRAME.txt"
+          CopyToPublishDirectory="PreserveNewest" Pack="false" ExcludeFromSingleFile="true" />
+    <None Include="$(MSBuildThisFileDirectory)../licenses/WebView2-*.txt" Link="licenses/%(Filename)%(Extension)"
+          CopyToPublishDirectory="PreserveNewest" Pack="false" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="FrameValidatePublishRuntime" BeforeTargets="PrepareForPublish"
+          Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_FrameNativeHost Include="$(MSBuildThisFileDirectory)../runtimes/$(RuntimeIdentifier)/native/*frame_host.*" />
+    </ItemGroup>
+    <Error Condition="'@(_FrameNativeHost)' == ''" Code="FRAME001"
+           Text="This FRAME package has no native host for '$(RuntimeIdentifier)'. Use the universal package or choose a runtime included in this package." />
+  </Target>
+</Project>

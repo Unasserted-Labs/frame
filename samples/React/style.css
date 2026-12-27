@@ -1,2 +1,2 @@
 @import "tailwindcss" source(none);
-@source "./main.tsx";
+@source "./*.tsx";

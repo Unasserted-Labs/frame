@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>FRAME endurance</title>
+<style>
+  body { font: 16px system-ui; margin: 2rem; }
+  textarea, meter { width: 100%; font: 14px monospace; }
+</style>
+<h1 id="heading">FRAME</h1>
+<textarea id="editor" rows="7" aria-label="Draft" spellcheck="false"></textarea>
+<meter id="level" min="0" max="100" aria-label="Activity" hidden></meter>
+<p id="status">Waiting for the bridge</p>
+<script src="frame.js"></script>
+<script>
+async function start() {
+  const api = window.frameDesktop;
+  const editor = document.querySelector("#editor");
+  const level = document.querySelector("#level");
+  const status = document.querySelector("#status");
+  function fail(error) {
+    status.textContent = String(error);
+    api.call("error");
+  }
+  try {
+    const state = JSON.parse(await api.call("restore"));
+    const dashboard = state.mode === "dashboard";
+    document.querySelector("#heading").textContent = "FRAME · " + state.mode;
+    editor.hidden = dashboard;
+    level.hidden = !dashboard;
+    editor.value = state.Text;
+    let sequence = state.Sequence;
+
+    api.on("update", async change => {
+      try {
+        if (change.sequence !== sequence + 1) throw new Error("Out of order");
+        if (dashboard) {
+          level.value = change.value;
+          status.textContent = "Activity " + level.value + "%";
+        } else {
+          if (editor.value.length >= 1024) editor.value = "";
+          const end = editor.value.length;
+          editor.setRangeText(String.fromCharCode(97 + change.value % 26), end, end, "end");
+          editor.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        const text = dashboard ? String(level.value) : editor.value;
+        sequence = change.sequence;
+        if (await api.invoke("save", { sequence, text }) !== sequence) throw new Error("State mismatch");
+        if (!dashboard) status.textContent = "Saved revision " + sequence;
+        if (await api.call("confirmed") !== "ok") throw new Error("Confirmation failed");
+      } catch (error) { fail(error); }
+    });
+    if (await api.call("mounted") !== "ok") throw new Error("Mount failed");
+  } catch (error) { fail(error); }
+}
+if (window.frameDesktop?.ready) start();
+else addEventListener("frame-ready", start, { once: true });
+</script>
+</html>

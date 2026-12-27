@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Optional TypeScript declarations for FRAME bridge commands and events.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Frame/Frame.csproj" />
+    <InternalsVisibleTo Include="Frame.Tests" />
+  </ItemGroup>
+</Project>
