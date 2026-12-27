@@ -89,3 +89,14 @@ if ((Test-Path "$install\Minimal.exe") -or (Test-Path "$install\wwwroot\assets\i
     throw "Payload remained after uninstall"
 }
 Assert-Content 'wwwroot\assets\unrelated.js' 'user'
+
+# A missing ownership record requires uninstall and a clean install, even at the same version.
+Invoke-TestProgram "$root\Setup-1.10.0.exe" $installOptions
+try {
+    if (!(Get-ItemPropertyValue -LiteralPath $key -Name FrameFilesV1)) { throw 'Reinstall did not record ownership' }
+    Assert-Content 'wwwroot\assets\unrelated.js' 'user'
+    Invoke-TestProgram "$install\Minimal.exe" @('--smoke')
+} finally {
+    Invoke-TestProgram "$install\unins000.exe" $quiet
+}
+Assert-Content 'wwwroot\assets\unrelated.js' 'user'

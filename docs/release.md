@@ -38,7 +38,9 @@ Keep `ProductId` and the installation directory stable. Use a numeric three- or 
 
 Setup records shipped paths and SHA-256 digests in the per-user uninstall entry. After a successful upgrade it removes unchanged files missing from the new publish, including retired Vite bundles and ordinary public assets. It skips modified retired files and leaves unrelated files in place. Keep mutable data in a separate user data directory. New releases replace files at paths they ship, and Inno's uninstaller can remove any path previously shipped by the product.
 
-The [Windows installation test](../tests/native/installer.ps1) installs and launches one release twice, upgrades it, verifies the installed assets, launches again and checks downgrade and legacy-install refusals before uninstalling. For unattended setup, a failed preflight returns exit code `7`. Incomplete cleanup returns `10` after installation. Close the application and rerun setup to retry.
+The [Windows installation test](../tests/native/installer.ps1) installs and launches one release twice, upgrades it, verifies the installed assets, launches again and checks downgrade and legacy-install refusals. It then uninstalls and reinstalls the application after a missing ownership record.
+
+For unattended setup, a failed preflight returns exit code `7`. Incomplete cleanup or a failure to save the ownership record returns `10` after installation. Close the application and rerun setup to retry removal of obsolete files. If the ownership record is missing, setup will refuse an in-place repair. Back up local changes, resolve the registry write failure, uninstall the application and install it again.
 
 ## macOS
 

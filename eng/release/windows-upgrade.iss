@@ -122,9 +122,10 @@ begin
     Manifest.Add(InstallRoot);
   end else if CurStep = ssPostInstall then begin
     RetireOldFiles;
-    if not RegWriteStringValue(HKCU, UninstallKey, ManifestValue, Manifest.Text) then
+    if not RegWriteStringValue(HKCU, UninstallKey, ManifestValue, Manifest.Text) then begin
       CleanupFailed := True;
-    if CleanupFailed then
+      SuppressibleMsgBox('Setup could not save the record of installed files. Back up local changes, uninstall this copy, then install again.', mbError, MB_OK, IDOK);
+    end else if CleanupFailed then
       SuppressibleMsgBox('Setup could not complete file cleanup. Close the application and run setup again.', mbError, MB_OK, IDOK);
   end;
 end;
