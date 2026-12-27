@@ -17,7 +17,7 @@ Copy index.html to the output and enter Run from the process main thread. A fore
 With the .NET 10 SDK and [platform runtime](#build) installed, extract the **frame-universal-feed** artifact from the verified PR build into an empty folder. Open a terminal there. The included NuGet.Config points to the packages beside it.
 
 ```sh
-dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.19.nupkg
+dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.20.nupkg
 dotnet new frame-html -n MyApp
 dotnet run --project MyApp
 ```
@@ -39,7 +39,7 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.19]" />
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.20]" />
   <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
 </ItemGroup>
 ```
@@ -47,6 +47,8 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 Bind commands in the window configuration callback. Load `FrameScript.Source` before the frontend entry point, then check `window.frameDesktop?.ready` or listen for `frame-ready`. The [package consumer](tests/PackageConsumer/Program.cs) shows a complete round trip. Give each window its own command list. FRAME does not require an HTTP server or a specific bundler.
 
 Use [BindAsync and frameDesktop.invoke](docs/bridge.md) for typed requests, cancellation, deadlines and concurrent calls. Keep short dispatcher operations such as native dialogs on `Bind`. An unknown authenticated legacy command resolves to null. Typed callers receive a structured error.
+
+Use [host diagnostics](docs/bridge.md#diagnosing-a-failed-command) to see which command failed and why. You can opt into [strict JSON validation](docs/bridge.md#opting-in-to-strict-request-validation) per contract or [generate TypeScript declarations](docs/bridge.md#generating-typescript-declarations) from the same C# bindings. Neither requires a particular frontend.
 
 **Upgrading from dev.15 or earlier** — Deploy the host, renderers and `FrameScript.Source` together. Refresh cached bridge scripts. Replies and resume messages now carry a per-document channel. Multi-process apps can use [QuitStateChanged](docs/closing.md#multiple-renderer-processes) to pause edits while other renderers decide whether to quit.
 
@@ -154,7 +156,7 @@ Use [window.TryEmit and frameDesktop.on](docs/bridge.md#sending-events-from-net)
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.19-win-x64`. The combined CI feed uses `0.1.0-dev.19` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
+Run `python eng/pack.py` to build the five runtime libraries, optional TypeScript generator and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.20-win-x64`. The combined CI feed uses `0.1.0-dev.20` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
 
 To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md) and [paired performance](benchmarks). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
 

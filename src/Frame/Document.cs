@@ -5,6 +5,8 @@ namespace Frame;
 public sealed partial class FrameWindow
 {
     private readonly record struct Command(Func<string?>? Sync = null, AsyncCommand? Async = null);
+    private readonly record struct CommandReply(string Message, BridgeError? Error = null);
+
     private readonly Dictionary<string, Command> commands = new(StringComparer.Ordinal);
     private string? token;
     // Scope replies, events and resume messages without exposing the request token again.
@@ -138,6 +140,16 @@ public sealed partial class FrameWindow
         Ready?.Invoke();
     }
 
+    private CommandReply Failure(in BridgeRequest request, string code,
+        BridgeErrorStage stage = BridgeErrorStage.Dispatch, Exception? exception = null) =>
+        new(BridgeProtocol.Error(request, code), app.DescribeBridgeError(windowId, request.Command, code, stage, exception));
+
+    private void SendReply(CommandReply reply, bool worker = false)
+    {
+        native.Send(reply.Message);
+        if (reply.Error is { } error) app.ReportBridgeError(error, worker);
+    }
+
     private void Receive(Uri source, string message)
     {
         if (token is not { } current || !Allowed(source)) return;
@@ -166,7 +178,7 @@ public sealed partial class FrameWindow
         }
         if (app.QuitState != SessionQuitState.Running)
         {
-            native.Send(request.Typed ? BridgeProtocol.Error(request, "busy") : BridgeProtocol.Reply(request, null));
+            SendReply(Failure(request, "busy"));
             return;
         }
         commands.TryGetValue(request.Command, out var command);
@@ -178,19 +190,23 @@ public sealed partial class FrameWindow
         if (busy || command.Sync is not { } handler)
         {
             // A missing command or nested modal picker must not strand an authenticated caller.
-            native.Send(BridgeProtocol.Reply(request, null));
+            SendReply(Failure(request, busy ? "busy" : "unknown_command"));
             return;
         }
         var started = navigation;
         busy = true;
         try
         {
-            string? value;
+            string? value = null;
+            Exception? failure = null;
             try { value = handler(); }
-            catch (Exception) { value = null; } // Native exception text can contain local paths.
+            catch (OperationCanceledException) { }
+            catch (Exception error) { failure = error; }
             // A modal picker can pump a nested event loop. Re-check document lifetime after it returns.
-            if (!IsClosed && token == current && started == navigation)
-                native.Send(BridgeProtocol.Reply(request, value));
+            if (IsClosed || token != current || started != navigation) return;
+            if (failure != null) SendReply(Failure(request, "handler_failed", BridgeErrorStage.Handler, failure));
+            else if (BridgeProtocol.Reply(request, value) is { } reply) native.Send(reply);
+            else SendReply(Failure(request, "response_too_large", BridgeErrorStage.Serialize));
         }
         finally { busy = false; }
     }

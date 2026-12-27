@@ -48,6 +48,7 @@ def pack(feed, version, probe, assets):
             if existing.name.lower() == "nuget.config" and (existing != config or existing.read_bytes() != template):
                 raise SystemExit(f"Refusing to replace {existing}. Choose a separate feed directory.")
         projects.insert(1, "Frame.Native")
+        projects.append("Frame.TypeScript")
         projects.append("Frame.Templates")
     for project in projects:
         folder = ROOT / "templates" if project == "Frame.Templates" else ROOT / "src" / project

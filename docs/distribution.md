@@ -2,12 +2,12 @@
 
 ## Try the PR build
 
-A NuGet feed is a place NuGet looks for packages. For this unpublished build the feed is a folder. Download **frame-universal-feed** from the verified GitHub Actions run and extract it into an **empty workspace**. Keep the six `.nupkg` files and `NuGet.Config` together. The config directs `UnassertedLabs.Frame*` to that folder and other packages to NuGet.org for projects underneath it. It leaves the user-wide NuGet settings alone. Avoid extracting it over an existing repository's configuration.
+A NuGet feed is a place NuGet looks for packages. For this unpublished build the feed is a folder. Download **frame-universal-feed** from the verified GitHub Actions run and extract it into an **empty workspace**. Keep the seven `.nupkg` files and `NuGet.Config` together. The config directs `UnassertedLabs.Frame*` to that folder and other packages to NuGet.org for projects underneath it. It leaves the user-wide NuGet settings alone. Avoid extracting it over an existing repository's configuration.
 
 Install the .NET 10 SDK and your platform's [runtime dependencies](../README.md#build). From the extracted folder, run the following commands.
 
 ```sh
-dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.19.nupkg
+dotnet new install ./UnassertedLabs.Frame.Templates.0.1.0-dev.20.nupkg
 dotnet new frame-html -n MyApp
 dotnet run --project MyApp
 ```
@@ -19,10 +19,10 @@ The HTML starter loads local files. No Node.js or HTTP server is needed. The fir
 Templates are optional. For a .NET 10 project under the extracted folder, run this command in the project directory.
 
 ```sh
-dotnet add package UnassertedLabs.Frame.Desktop --version 0.1.0-dev.19
+dotnet add package UnassertedLabs.Frame.Desktop --version 0.1.0-dev.20
 ```
 
-Desktop brings in the core, native host and tray packages. Add `UnassertedLabs.Frame.AspNetCore` at the same version if using its web hosting helpers. See the [minimal application](../README.md#frame).
+Desktop brings in the core, native host and tray packages. Add `UnassertedLabs.Frame.AspNetCore` at the same version if using its web hosting helpers. For [optional TypeScript generation](bridge.md#generating-typescript-declarations), add `UnassertedLabs.Frame.TypeScript` to the project that emits declarations. See the [minimal application](../README.md#frame).
 
 For a project elsewhere, add the extracted folder as a source in your repository's NuGet configuration. For example, if that file already exists and the packages are in a sibling folder, run the following command from the repository root. Match the filename casing on disk.
 
@@ -71,7 +71,7 @@ These are publish directories. Test the final installer or signed application bu
 
 ## Build and verify the feed
 
-For local work in the FRAME repository, run `python eng/pack.py` on the host system. The default destination is `artifacts/feed`. Local packages and their template pins carry a runtime suffix such as `0.1.0-dev.19-win-x64`. They cannot collide with the combined package of the same base version in NuGet's cache. Set `FrameVersion` accordingly in consumers with an explicit version property. The probe version is reserved for tests. Use a fresh cache or bump the package version after changing the source and rebuilding a feed.
+For local work in the FRAME repository, run `python eng/pack.py` on the host system. The default destination is `artifacts/feed`. Local packages and their template pins carry a runtime suffix such as `0.1.0-dev.20-win-x64`. They cannot collide with the combined package of the same base version in NuGet's cache. Set `FrameVersion` accordingly in consumers with an explicit version property. The probe version is reserved for tests. Use a fresh cache or bump the package version after changing the source and rebuilding a feed.
 
 For a combined build, unpack each CI development feed from the same Git revision into separate directories below `artifacts/platforms`. In a checkout of that revision with Linux build dependencies, run the following commands.
 

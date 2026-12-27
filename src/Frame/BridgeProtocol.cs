@@ -88,19 +88,21 @@ internal static class BridgeProtocol
     }
 
     // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
-    internal static string Challenge(string token, Guid channel) => Encode(channel, token, 0, null);
+    internal static string Challenge(string token, Guid channel) => Encode(channel, token, 0, null)!;
     internal static string Resumed(Guid channel) => $$"""{"v":1,"channel":"{{channel}}","resumed":true}""";
     internal static string CancelThrough(Guid channel, long id) =>
         $$"""{"v":1,"channel":"{{channel}}","cancelThrough":{{id}}}""";
     internal static string Confirm(Guid channel, Guid nonce) =>
         $$"""{"v":1,"channel":"{{channel}}","confirm":"{{nonce}}"}""";
-    internal static string Reply(in BridgeRequest request, string? value) =>
-        Encode(request.Channel, null, request.Id, value is { Length: > MaxMessageLength } ? null : value);
+    // A null return means the envelope exceeded the limit. A valid null value still has an envelope.
+    internal static string? Reply(in BridgeRequest request, string? value) =>
+        value is { Length: > MaxMessageLength } ? null : Encode(request.Channel, null, request.Id, value);
     internal static string Error(in BridgeRequest request, string error) =>
-        $$"""{"v":2,"channel":"{{request.Channel}}","id":{{request.Id}},"error":"{{error}}"}""";
+        request.Typed ? $$"""{"v":2,"channel":"{{request.Channel}}","id":{{request.Id}},"error":"{{error}}"}"""
+            : Encode(request.Channel, null, request.Id, null)!;
 
-    internal static string Result<T>(in BridgeRequest request, T value, JsonTypeInfo<T> type) =>
-        EncodeTyped(request.Id, request.Channel, null, value, type) ?? Error(request, "response_too_large");
+    internal static string? Result<T>(in BridgeRequest request, T value, JsonTypeInfo<T> type) =>
+        EncodeTyped(request.Id, request.Channel, null, value, type);
 
     internal static string? Event<T>(Guid channel, string name, T value, JsonTypeInfo<T> type) =>
         EncodeTyped(0, channel, name, value, type);
@@ -122,7 +124,7 @@ internal static class BridgeProtocol
         return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : null;
     }
 
-    private static string Encode(Guid channel, string? challenge, long id, string? value)
+    private static string? Encode(Guid channel, string? challenge, long id, string? value)
     {
         var data = new ArrayBufferWriter<byte>(128);
         using (var writer = new Utf8JsonWriter(data))
@@ -138,6 +140,6 @@ internal static class BridgeProtocol
             }
             writer.WriteEndObject();
         }
-        return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : Encode(channel, null, id, null);
+        return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : null;
     }
 }

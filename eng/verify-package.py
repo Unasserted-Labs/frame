@@ -150,6 +150,18 @@ def verify_templates(here, env, version):
         print(f"Started {app} from the template package")
 
 
+def verify_declarations(here, env, version):
+    if (here / "cache" / "unassertedlabs.frame.typescript").exists():
+        raise SystemExit("The default consumers must not pull in the optional TypeScript package")
+    project = here / "type consumer"
+    shutil.copytree(ROOT / "tests/TypeScriptConsumer", project, ignore=shutil.ignore_patterns("bin", "obj"))
+    run(["dotnet", "run", "-c", "Release", f"-p:FrameVersion={version}"], cwd=project, env=env, check=True)
+    tsc = here / "FreshReact/node_modules/typescript/bin/tsc"
+    run(["node", tsc, "--strict", "--target", "ES2022", "--noEmit", "check.ts", "frame.generated.d.ts"],
+        cwd=project, env=env, check=True)
+    print("Verified optional TypeScript declarations against a strict consumer")
+
+
 def verify(args):
     feed = args.feed.resolve()
     universal = feed / f"UnassertedLabs.Frame.Native.{VERSION}.nupkg"
@@ -170,6 +182,7 @@ def verify(args):
             verify_targets(here, sample, env)
         if args.templates:
             verify_templates(here, env, version)
+            verify_declarations(here, env, version)
 
 
 if __name__ == "__main__":

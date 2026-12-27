@@ -73,6 +73,59 @@ The entire typed request envelope fits in 65,536 UTF-16 code units and 32 levels
 
 When an approved navigation stops before commit and the original document survives, the bridge keeps its subscriptions and sequence numbers. Pending calls through the last ID accepted by the host settle as `cancelled` for typed requests or null for legacy requests. Messages sent while navigation is pending can be dropped before they reach the host and remain subject to their deadlines.
 
+## Diagnosing a failed command
+
+Subscribe to `FrameApp.BridgeError` before calling `Run`. FRAME does no logging by default. For local debugging, you can set a breakpoint inside this callback and inspect `error.Exception`.
+
+```csharp
+app.BridgeError += error =>
+{
+    Console.Error.WriteLine(
+        $"{error.WindowId} {error.Command} {error.Stage} {error.Code} " +
+        $"{error.JsonPath} {error.Exception?.GetType().Name}");
+};
+```
+
+For example, sending a string in an integer field can produce `main canSearch Deserialize invalid_payload $.limit JsonException`. If the handler throws, the stage is `Handler`. Encoding failures use `Serialize`, and lookup failures or timeouts use `Dispatch`. The original exception and JSON path are available when supplied by the failing operation. Those fields may contain private data. Choose what to record before enabling diagnostics in production. The page still gets the same error code for `invoke` or null for `call`.
+
+Notifications follow the failure reply. Dispatch rejections and synchronous bindings run on the dispatcher. Async completions use worker threads and can overlap. Keep callbacks short, use `app.Post` for UI work and handle your own logging failures. FRAME ignores observer exceptions. This is best-effort debugging information. Cancellations, rejected envelopes and replies discarded after navigation produce no notification. Shutdown can suppress pending callbacks.
+
+## Opting in to strict request validation
+
+`BindAsync` uses the JSON metadata you supply. With ordinary `System.Text.Json` defaults, `{ query: "books", limti: 5 }` can reach the handler with `Limit = 0`. The serializer ignores the misspelled field and supplies the default value for the missing integer. Accepting extra fields can help older handlers work with newer pages. If a command needs an exact set of fields, give it a separate source-generated context.
+
+Call `SearchCommands.Register(window)` during window configuration. This example requires both constructor arguments, rejects a null `query` and disallows unknown fields.
+
+```csharp
+#nullable enable
+using Frame;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+
+internal record SearchRequest(string Query, int Limit);
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    RespectRequiredConstructorParameters = true,
+    RespectNullableAnnotations = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(SearchRequest))]
+[JsonSerializable(typeof(bool))]
+internal partial class StrictSearchJson : JsonSerializerContext;
+
+internal static class SearchCommands
+{
+    public static void Register(IFrameBindings window) =>
+        window.BindAsync("canSearch", StrictSearchJson.Default.SearchRequest,
+            StrictSearchJson.Default.Boolean, (request, _) => ValueTask.FromResult(
+                !string.IsNullOrWhiteSpace(request.Query) && request.Limit is >= 1 and <= 100));
+}
+```
+
+With this context, `invoke` rejects with `invalid_payload` before the handler runs if `limit` is missing, a field name is misspelled, `query` is null or `limit` is a string such as `"5"`.
+
+An explicit `{ query: "books", limit: 0 }` passes deserialization. The handler applies the application's range check and returns `false`. Check business rules and authorization in the handler that performs the operation, even if the page also validates input.
+
 ## Sending events from .NET
 
 Use `TryEmit` on the dispatcher for small, one-way updates. Subscribe with `frameDesktop.on` before or after the initial challenge. A window that only publishes events can set `EnableEvents = true` without binding any commands.
@@ -139,6 +192,48 @@ onDesktopReady(async () => {
 ```
 
 Commands outside the map return `Promise<unknown>`. Event listeners receive the type in `FrameEvents`, or `unknown` for an unlisted name. The .NET application still has to bind each command and validate its inputs.
+
+## Generating TypeScript declarations
+
+If you want the compiler to check command names and payloads against C#, install the optional package from the [same feed](distribution.md#try-the-pr-build). The Desktop package and both templates work without it. You can use a small .NET console project for generation so your application ships without tooling and the frontend can compile after the types exist.
+
+```sh
+dotnet add package UnassertedLabs.Frame.TypeScript --version 0.1.0-dev.20
+```
+
+Share the [SearchCommands example](#opting-in-to-strict-request-validation) between the host and generator, for example by linking the same C# source file into both projects. In the host, pass `SearchCommands.Register` to `ui.Open("main", options, SearchCommands.Register)`. In the console project, use this `Program.cs`.
+
+```csharp
+using Frame.TypeScript;
+
+var types = new TypeScriptBindings();
+SearchCommands.Register(types);
+types.Event("searchReady", StrictSearchJson.Default.Boolean);
+File.WriteAllText("frame.generated.d.ts", types.Generate());
+```
+
+Run `dotnet run` in the console project. Include the resulting file in your frontend's TypeScript project and rerun generation whenever contracts change. The collector runs the registration code, never the handlers. Keep registration free of startup work. List each event explicitly with the same JSON metadata as `TryEmit`. Declaring an event does not send it or enable events on a window.
+
+```ts
+async function checkSearch() {
+  const api = window.frameDesktop;
+  if (!api?.ready) return;
+  const allowed = await api.invoke("canSearch", { query: "books", limit: 5 });
+  // allowed is boolean. A missing limit or misspelled command fails type checking.
+  console.log(allowed);
+}
+```
+
+Generate a separate module for each window with different bindings. If you already declare `Window.frameDesktop` (as in the React starter), call `types.Generate(declareWindow: false)` and import the generated type where you use that window. Keep a single global declaration.
+
+```ts
+import type { FrameDesktop as SearchDesktop } from "./frame.generated";
+const search = window.frameDesktop as SearchDesktop | undefined;
+```
+
+The generator uses the supplied JSON metadata for wire names, required constructor arguments, arrays, dictionaries and nullability. Reference replies may be null. Recursive references and shapes the exporter cannot describe can appear as `unknown`. String enum unions list the names from the JSON schema. If your converter allows numeric fallback, validate enum values before returning them or disable that fallback.
+
+These are compile-time declarations. The bridge script, serializer settings, business rules and application startup stay under your control. See the [standalone generator and strict TypeScript checks](../tests/TypeScriptConsumer).
 
 ## Routes and larger transfers
 

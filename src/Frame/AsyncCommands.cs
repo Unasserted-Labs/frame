@@ -5,7 +5,7 @@ namespace Frame;
 
 public sealed partial class FrameWindow
 {
-    private delegate Task<string> AsyncCommand(BridgeRequest request, CancellationToken cancellation);
+    private delegate Task<CommandReply> AsyncCommand(BridgeRequest request, CancellationToken cancellation);
 
     // Only the dispatcher mutates these entries. An id can be reused in a new document,
     // so completing a request requires both its id and its original cancellation source.
@@ -24,22 +24,30 @@ public sealed partial class FrameWindow
         ArgumentNullException.ThrowIfNull(handler);
         Register(command, new(Async: Invoke));
 
-        async Task<string> Invoke(BridgeRequest request, CancellationToken cancellation)
+        async Task<CommandReply> Invoke(BridgeRequest request, CancellationToken cancellation)
         {
+            var stage = BridgeErrorStage.Deserialize;
             try
             {
                 cancellation.ThrowIfCancellationRequested();
-                TRequest? input;
-                try { input = request.Payload.Deserialize(requestType); }
-                catch (JsonException) { return BridgeProtocol.Error(request, "invalid_payload"); }
-                if (input is null) return BridgeProtocol.Error(request, "invalid_payload");
+                var input = request.Payload.Deserialize(requestType);
+                if (input is null) return Failure(request, "invalid_payload", stage);
 
+                stage = BridgeErrorStage.Handler;
                 var result = await handler(input, cancellation).ConfigureAwait(false);
                 cancellation.ThrowIfCancellationRequested();
-                return BridgeProtocol.Result(request, result, responseType);
+                stage = BridgeErrorStage.Serialize;
+                return BridgeProtocol.Result(request, result, responseType) is { } message
+                    ? new(message) : Failure(request, "response_too_large", stage);
             }
-            catch (OperationCanceledException) { return BridgeProtocol.Error(request, "cancelled"); }
-            catch (Exception) { return BridgeProtocol.Error(request, "handler_failed"); }
+            catch (OperationCanceledException) { return new(BridgeProtocol.Error(request, "cancelled")); }
+            catch (Exception error)
+            {
+                // A JsonException from the handler or response writer still maps to handler_failed.
+                var code = stage == BridgeErrorStage.Deserialize && error is JsonException
+                    ? "invalid_payload" : "handler_failed";
+                return Failure(request, code, stage, error);
+            }
         }
     }
 
@@ -47,7 +55,7 @@ public sealed partial class FrameWindow
     {
         if (command == null || runningCommands >= BridgeProtocol.MaxConcurrent)
         {
-            native.Send(BridgeProtocol.Error(request, command == null ? "unknown_command" : "busy"));
+            SendReply(Failure(request, command == null ? "unknown_command" : "busy"));
             return;
         }
 
@@ -66,10 +74,10 @@ public sealed partial class FrameWindow
             // Never run application code (including its cancellation callbacks) on the UI thread.
             using var stop = new CancellationTokenSource();
             var work = Task.Run(() => command(request, stop.Token));
-            string? reply;
+            CommandReply? reply;
             try { reply = await work.WaitAsync(TimeSpan.FromMilliseconds(request.TimeoutMs), signal.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { reply = null; }
-            catch (TimeoutException) { reply = BridgeProtocol.Error(request, "timeout"); }
+            catch (TimeoutException error) { reply = Failure(request, "timeout", exception: error); }
 
             // Return the slot in the same dispatcher turn as a completed result.
             // A timed-out worker that is still running must keep its slot.
@@ -80,7 +88,7 @@ public sealed partial class FrameWindow
                 if (requests?.GetValueOrDefault(request.Id) != signal) return;
                 requests.Remove(request.Id);
                 signal.Dispose();
-                if (reply != null && !IsClosed) native.Send(reply);
+                if (reply is { } response && !IsClosed) SendReply(response, worker: true);
             });
 
             // Even a handler ignoring its token occupies a slot until it actually returns.

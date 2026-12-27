@@ -5,6 +5,8 @@ using System.Text.Json.Serialization;
 namespace Frame.Tests;
 
 [JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(int[]))]
+[JsonSerializable(typeof(double))]
 [JsonSerializable(typeof(string))]
 internal partial class BridgeJson : JsonSerializerContext;
 
@@ -69,7 +71,7 @@ public class BridgeTests
             return result!.Value;
         }
 
-        public void Send(string token, int id, object payload, string command = "read", int timeoutMs = 5000) =>
+        public void Send(string token, int id, object? payload, string command = "read", int timeoutMs = 5000) =>
             View.Receive(Page, JsonSerializer.Serialize(new { v = 2, token, id, command, payload, timeoutMs }));
     }
 
@@ -161,8 +163,10 @@ public class BridgeTests
     public void ErrorsAreBoundedAndNeverIncludeExceptionDetails()
     {
         var backend = new Dispatcher();
+        using var errors = new BlockingCollection<BridgeError>();
         new FrameApp(backend).Run(ui =>
         {
+            ui.BridgeError += errors.Add;
             ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
                 BridgeJson.Default.String, async (value, ct) =>
                 {
@@ -182,6 +186,120 @@ public class BridgeTests
             Assert.Equal("timeout", backend.Reply(4).GetProperty("error").GetString());
             Assert.Equal("response_too_large", backend.Reply(5).GetProperty("error").GetString());
             Assert.DoesNotContain(backend.View.Sent, s => s.Contains("private"));
+            var observed = new Dictionary<string, BridgeError>();
+            for (var i = 0; i < 5; i++)
+            {
+                Assert.True(errors.TryTake(out var error, TimeSpan.FromSeconds(5)));
+                observed.Add(error.Code, error);
+            }
+            Assert.Equal(BridgeErrorStage.Dispatch, observed["timeout"].Stage);
+            Assert.IsType<TimeoutException>(observed["timeout"].Exception);
+            Assert.Equal(BridgeErrorStage.Serialize, observed["response_too_large"].Stage);
+            Assert.Null(observed["response_too_large"].Exception);
+        });
+    }
+
+    [Fact]
+    public void TypedDiagnosticsIdentifyTheFailingStageWithoutChangingReplies()
+    {
+        var backend = new Dispatcher();
+        using var errors = new BlockingCollection<(BridgeError Error, bool OnDispatcher)>();
+        var failure = new JsonException("private handler detail");
+        var calls = 0;
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.BridgeError += _ => throw new InvalidOperationException("broken sink");
+            ui.BridgeError += error => errors.Add((error, ui.CheckAccess));
+            ui.Open("reader", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32Array,
+                BridgeJson.Default.Double, async (values, ct) =>
+                {
+                    Interlocked.Increment(ref calls);
+                    await Task.Yield();
+                    if (values[0] == 1) throw failure;
+                    if (values[0] == 2) return double.NaN;
+                    if (values[0] == 3) throw new OperationCanceledException(ct);
+                    return values[0];
+                }));
+            var token = backend.Load();
+            BridgeError Check(int id, object? payload, string code, BridgeErrorStage stage)
+            {
+                backend.Send(token, id, payload);
+                var reply = backend.Reply(id);
+                Assert.Equal(code, reply.GetProperty("error").GetString());
+                Assert.Equal(4, reply.GetPropertyCount());
+                Assert.True(errors.TryTake(out var item, TimeSpan.FromSeconds(5)));
+                Assert.False(item.OnDispatcher);
+                Assert.Equal("reader", item.Error.WindowId);
+                Assert.Equal("read", item.Error.Command);
+                Assert.Equal(code, item.Error.Code);
+                Assert.Equal(stage, item.Error.Stage);
+                return item.Error;
+            }
+
+            var invalid = Check(1, new object[] { 1, "private input" }, "invalid_payload", BridgeErrorStage.Deserialize);
+            Assert.IsType<JsonException>(invalid.Exception);
+            Assert.Equal("$[1]", invalid.JsonPath);
+            Assert.Null(Check(2, null, "invalid_payload", BridgeErrorStage.Deserialize).Exception);
+            Assert.Equal(0, calls);
+            var handler = Check(3, new[] { 1 }, "handler_failed", BridgeErrorStage.Handler);
+            Assert.Same(failure, handler.Exception);
+            Assert.Null(handler.JsonPath);
+            var output = Check(4, new[] { 2 }, "handler_failed", BridgeErrorStage.Serialize);
+            Assert.IsType<ArgumentException>(output.Exception);
+            backend.Send(token, 5, new[] { 3 });
+            Assert.Equal("cancelled", backend.Reply(5).GetProperty("error").GetString());
+            backend.Send(token, 6, new[] { 6 });
+            Assert.Equal(6, backend.Reply(6).GetProperty("value").GetInt32());
+            Assert.DoesNotContain(backend.View.Sent, text => text.Contains("private"));
+            Assert.Empty(errors);
+        });
+    }
+
+    [Fact]
+    public void DispatcherDiagnosticsAreIsolatedFromNestedCallsAndDroppedReplies()
+    {
+        var backend = new Dispatcher();
+        var failure = new InvalidOperationException("private path");
+        var errors = new List<BridgeError>();
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.Open("picker", new("Test", Page), w =>
+            {
+                w.Bind("pick", () => throw failure);
+                w.Bind("large", () => new string('猫', 32_768));
+                w.Bind("empty", () => null);
+                w.Bind("reload", () => { backend.Load(); throw failure; });
+            });
+            var token = backend.Load();
+            void Call(int id, string command) =>
+                backend.View.Receive(Page, JsonSerializer.Serialize(new { v = 1, token, id, command }));
+            ui.BridgeError += error =>
+            {
+                if (error.Command == "pick") Call(2, "missing");
+                throw new InvalidOperationException("broken sink");
+            };
+            ui.BridgeError += errors.Add;
+            backend.Send("invalid", 1, 0, "missing");
+            Call(1, "pick");
+            Call(1, "pick");
+            Call(3, "empty");
+            Call(4, "large");
+            for (var id = 1; id <= 4; id++)
+                Assert.Equal(JsonValueKind.Null, backend.Reply(id).GetProperty("value").ValueKind);
+            backend.Send(token, 5, 0, "missing");
+            Assert.Equal("unknown_command", backend.Reply(5).GetProperty("error").GetString());
+            Call(6, "reload");
+            Assert.Equal(7, backend.View.Sent.Count); // Two challenges, five replies.
+            Assert.DoesNotContain(backend.View.Sent, text => text.Contains("private"));
+            Assert.Equal(["handler_failed", "response_too_large", "unknown_command"], errors.Select(e => e.Code));
+            Assert.Equal("picker", errors[0].WindowId);
+            Assert.Equal("pick", errors[0].Command);
+            Assert.Same(failure, errors[0].Exception);
+            Assert.Equal(BridgeErrorStage.Handler, errors[0].Stage);
+            Assert.Equal(BridgeErrorStage.Serialize, errors[1].Stage);
+            Assert.Null(errors[1].Exception);
+            Assert.Equal(BridgeErrorStage.Dispatch, errors[2].Stage);
+            Assert.Equal("missing", errors[2].Command);
         });
     }
 
@@ -218,6 +336,8 @@ public class BridgeTests
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         new FrameApp(backend).Run(ui =>
         {
+            var errors = new List<BridgeError>();
+            ui.BridgeError += errors.Add;
             ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
                 BridgeJson.Default.String, async (value, ct) =>
                 {
@@ -227,6 +347,7 @@ public class BridgeTests
             var token = backend.Load();
             for (int id = 1; id <= 33; ++id) backend.Send(token, id, id);
             Assert.Equal("busy", backend.Reply(33).GetProperty("error").GetString());
+            Assert.Equal("busy", Assert.Single(errors).Code);
             gate.SetResult();
             backend.DrainUntil(() => backend.View.Sent.Count == 34);
         });

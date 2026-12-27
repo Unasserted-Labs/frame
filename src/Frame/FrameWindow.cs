@@ -1,9 +1,10 @@
 namespace Frame;
 
 /// <summary>One dispatcher-owned window. Use FrameApp.Post to request changes from a worker.</summary>
-public sealed partial class FrameWindow
+public sealed partial class FrameWindow : IFrameBindings
 {
     private readonly FrameApp app;
+    private readonly string windowId;
     private INativeWindow native;
     private bool configurationComplete;
     private readonly Action remove;
@@ -19,9 +20,10 @@ public sealed partial class FrameWindow
     /// <summary>Raised when an allowed page finishes loading. The frontend may still be mounting.</summary>
     public event Action? Ready;
 
-    internal FrameWindow(FrameApp app, INativeWindow native, WindowOptions options, Action remove)
+    internal FrameWindow(FrameApp app, string windowId, INativeWindow native, WindowOptions options, Action remove)
     {
         this.app = app;
+        this.windowId = windowId;
         this.native = native;
         this.options = options;
         this.remove = remove;
