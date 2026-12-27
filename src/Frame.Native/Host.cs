@@ -7,7 +7,8 @@ namespace Frame;
 internal enum HostEvent
 {
     Started = 1, Dispatch, Navigating, Loading, Loaded, Popup, Message, Closed,
-    Failed, CloseRequest, Hidden, Shown, PanelAction, CheckDocument, LoadFailed, RendererExited, Quit
+    Failed, CloseRequest, Hidden, Shown, PanelAction, CheckDocument, LoadFailed, RendererExited, Quit,
+    NavigationCancelled
 }
 
 internal enum Command

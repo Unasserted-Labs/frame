@@ -53,6 +53,7 @@ public sealed partial class FrameWindow
             return;
         }
         var retained = IsRetained;
+        var channel = documentChannel;
         if (retained)
         {
             CancelExpiry();
@@ -61,7 +62,7 @@ public sealed partial class FrameWindow
         }
         if (focus) handle.Focus();
         else handle.Show();
-        if (retained && token != null && !IsClosed && pending == null)
-            handle.Send("""{"v":1,"resumed":true}""");
+        if (retained && token != null && !IsClosed && pending == null && channel == documentChannel)
+            handle.Send(BridgeProtocol.Resumed(channel));
     }
 }

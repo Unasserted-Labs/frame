@@ -11,9 +11,11 @@ internal sealed class QuitChannel : IDisposable
     private const PipeOptions Options = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
     private readonly NamedPipeServerStream server;
     private readonly TaskCompletionSource<bool> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource commitReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock gate = new();
     private TaskCompletionSource<bool>? answer;
     private long round;
+    private volatile bool disconnected;
 
     internal QuitChannel(ProcessStartInfo info, Action requestQuit)
     {
@@ -23,7 +25,7 @@ internal sealed class QuitChannel : IDisposable
         _ = ListenAsync(requestQuit);
     }
 
-    internal bool Connected => server.IsConnected;
+    internal bool Connected => !disconnected && server.IsConnected;
 
     // Fixed-size messages. Zero requests a session quit. A positive round approves
     // and its negative vetoes. A late answer can never approve a later attempt.
@@ -38,6 +40,7 @@ internal sealed class QuitChannel : IDisposable
             {
                 await server.ReadExactlyAsync(bytes).ConfigureAwait(false);
                 var vote = BitConverter.ToInt64(bytes);
+                if (vote == RendererQuit.Commit) { commitReceived.TrySetResult(); continue; }
                 if (vote == 0) { requestQuit(); continue; }
                 lock (gate)
                     if (vote == round || vote == -round) answer?.TrySetResult(vote > 0);
@@ -46,12 +49,14 @@ internal sealed class QuitChannel : IDisposable
         catch (Exception error) when (Disconnected(error)) { }
         finally
         {
+            disconnected = true;
             connected.TrySetResult(false);
+            commitReceived.TrySetResult();
             lock (gate) answer?.TrySetResult(false);
         }
     }
 
-    internal async Task<bool> AskAsync(bool confirm, CancellationToken cancellation)
+    internal async Task<bool> AskAsync(bool prepare, CancellationToken cancellation)
     {
         try
         {
@@ -63,10 +68,27 @@ internal sealed class QuitChannel : IDisposable
                 answer = reply;
                 ticket = ++round;
             }
-            await server.WriteAsync(BitConverter.GetBytes(confirm ? -ticket : ticket), cancellation);
+            await server.WriteAsync(BitConverter.GetBytes(prepare ? -ticket : ticket), cancellation);
             return await reply.Task.WaitAsync(cancellation);
         }
         catch (Exception error) when (Disconnected(error)) { return false; }
+    }
+
+    internal async Task FinishAsync(bool committed, CancellationToken cancellation)
+    {
+        var outcome = committed ? RendererQuit.Commit : RendererQuit.Abort;
+        try
+        {
+            await server.WriteAsync(BitConverter.GetBytes(outcome), cancellation);
+            // The owner's stop callback may close stdin immediately. Give the dispatcher
+            // a bounded chance to deliver Committed before that independent EOF wins.
+            if (committed) await commitReceived.Task.WaitAsync(cancellation);
+        }
+        catch (Exception error) when (Disconnected(error))
+        {
+            // Break the read on the renderer if we couldn't deliver a release.
+            Dispose();
+        }
     }
 
     internal static void Attach(FrameApp app)
@@ -89,24 +111,10 @@ internal sealed class QuitChannel : IDisposable
                 try { await client.WriteAsync(BitConverter.GetBytes(vote)).ConfigureAwait(false); }
                 finally { writing.Release(); }
             }
-            catch (Exception error) when (Disconnected(error)) { }
+            catch (Exception error) when (Disconnected(error)) { client.Dispose(); }
         }
 
-        long? approved = null;
-        void Respond(long ticket)
-        {
-            if (ticket > 0)
-            {
-                approved = app.CanQuit() ? app.QuitRevision : null;
-                _ = SendAsync(approved.HasValue ? ticket : -ticket);
-            }
-            else
-            {
-                _ = SendAsync(approved == app.QuitRevision ? -ticket : ticket);
-                approved = null;
-            }
-        }
-
+        var renderer = new RendererQuit(app);
         app.SessionQuit = () => _ = SendAsync(0);
         _ = Task.Run(async () =>
         {
@@ -120,15 +128,14 @@ internal sealed class QuitChannel : IDisposable
                     {
                         await client.ReadExactlyAsync(bytes);
                         var ticket = BitConverter.ToInt64(bytes);
-                        if (ticket == 0 || !app.Post(() => Respond(ticket))) return;
+                        if (!app.Post(() =>
+                        {
+                            if (renderer.Receive(ticket) is long vote) _ = SendAsync(vote);
+                        })) return;
                     }
                 }
-                catch (Exception error) when (Disconnected(error))
-                {
-                    // If the control connection fails while stdin remains live, restore
-                    // the local quit checks. The owner cannot assume this peer consented.
-                    app.Post(() => app.SessionQuit = null);
-                }
+                catch (Exception error) when (Disconnected(error)) { }
+                finally { app.Post(renderer.Disconnect); }
             }
         });
     }
@@ -137,4 +144,38 @@ internal sealed class QuitChannel : IDisposable
         error is IOException or InvalidOperationException or OperationCanceledException or TimeoutException or UnauthorizedAccessException;
 
     public void Dispose() => server.Dispose();
+}
+
+// Owner messages are ordered on the same pipe, including abort before a retry.
+// Only the renderer dispatcher touches the local vote and application state.
+internal sealed class RendererQuit(FrameApp app)
+{
+    internal const long Abort = 0, Commit = long.MinValue;
+    private long? approved;
+
+    internal long? Receive(long ticket)
+    {
+        if (ticket is Abort or Commit)
+        {
+            approved = null;
+            app.FinishQuit(ticket == Commit);
+            return ticket == Commit ? Commit : null;
+        }
+        if (ticket > 0)
+        {
+            approved = app.CanQuit() ? app.QuitRevision : null;
+            return approved.HasValue ? ticket : -ticket;
+        }
+        var revision = approved;
+        approved = null;
+        return app.PrepareQuit(revision) ? -ticket : ticket;
+    }
+
+    internal void Disconnect()
+    {
+        // A lost control connection with a live stdin restores local quit checks.
+        // A committed renderer stays paused until owner shutdown.
+        app.SessionQuit = null;
+        Receive(Abort);
+    }
 }

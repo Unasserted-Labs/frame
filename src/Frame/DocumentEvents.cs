@@ -4,9 +4,6 @@ namespace Frame;
 
 public sealed partial class FrameWindow
 {
-    // The adapter can discard delayed events without putting the command token on the wire again.
-    private Guid eventChannel;
-
     /// <summary>
     /// Send a named JSON event to the current document on the dispatcher. Bind a command or set
     /// <see cref="WindowOptions.EnableEvents"/> first. Returns false without an active document,
@@ -24,7 +21,7 @@ public sealed partial class FrameWindow
             return false;
 
         var started = navigation;
-        var message = BridgeProtocol.Event(eventChannel, name, payload, type);
+        var message = BridgeProtocol.Event(documentChannel, name, payload, type);
         // User-defined getters and converters can reenter the dispatcher and replace the document.
         if (message == null || token != current || navigation != started || pending != null || IsClosed)
             return false;

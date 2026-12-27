@@ -18,7 +18,8 @@ public static class FrameScript
     }
 }
 
-internal readonly record struct BridgeRequest(long Id, string Command, JsonElement Payload = default,
+// Capture the host's channel at authentication. Workers must never read a newer document's channel.
+internal readonly record struct BridgeRequest(Guid Channel, long Id, string Command, JsonElement Payload = default,
     int TimeoutMs = 0, long CancelId = 0)
 {
     public bool Typed => TimeoutMs != 0;
@@ -32,7 +33,7 @@ internal static class BridgeProtocol
 
     internal static bool ValidName(string name) => name.Length is > 0 and <= 64 && name.All(char.IsAsciiLetterOrDigit);
 
-    internal static bool TryReadRequest(string message, string token, long lastRequest, out BridgeRequest request)
+    internal static bool TryReadRequest(string message, string token, Guid channel, long lastRequest, out BridgeRequest request)
     {
         request = default;
         if (message is not { Length: > 0 and <= MaxMessageLength }) return false;
@@ -49,7 +50,7 @@ internal static class BridgeProtocol
             if (v == 2 && root.GetPropertyCount() == 4 && root.TryGetProperty("cancel", out var target) &&
                 target.TryGetInt64(out var cancelId) && cancelId > 0 && cancelId < id)
             {
-                request = new(id, string.Empty, CancelId: cancelId);
+                request = new(channel, id, string.Empty, CancelId: cancelId);
                 return true;
             }
 
@@ -58,13 +59,13 @@ internal static class BridgeProtocol
             if (v == 1)
             {
                 if (message.Length > 512 || root.GetPropertyCount() != 4) return false;
-                request = new(id, command);
+                request = new(channel, id, command);
                 return true;
             }
             if (root.GetPropertyCount() != 6 || !root.TryGetProperty("payload", out var payload) ||
                 !root.TryGetProperty("timeoutMs", out var timeout) || !timeout.TryGetInt32(out var ms) ||
                 ms is < 1 or > 120_000) return false;
-            request = new(id, command, payload.Clone(), ms);
+            request = new(channel, id, command, payload.Clone(), ms);
             return true;
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
@@ -75,12 +76,15 @@ internal static class BridgeProtocol
     }
 
     // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
-    internal static string Challenge(string token, Guid channel) => Encode(token, 0, null, channel);
-    internal static string Reply(long id, string? value) => Encode(null, id, value is { Length: > MaxMessageLength } ? null : value);
-    internal static string Error(long id, string error) => $$"""{"v":2,"id":{{id}},"error":"{{error}}"}""";
+    internal static string Challenge(string token, Guid channel) => Encode(channel, token, 0, null);
+    internal static string Resumed(Guid channel) => $$"""{"v":1,"channel":"{{channel}}","resumed":true}""";
+    internal static string Reply(in BridgeRequest request, string? value) =>
+        Encode(request.Channel, null, request.Id, value is { Length: > MaxMessageLength } ? null : value);
+    internal static string Error(in BridgeRequest request, string error) =>
+        $$"""{"v":2,"channel":"{{request.Channel}}","id":{{request.Id}},"error":"{{error}}"}""";
 
-    internal static string Result<T>(long id, T value, JsonTypeInfo<T> type) =>
-        EncodeTyped(id, default, null, value, type) ?? Error(id, "response_too_large");
+    internal static string Result<T>(in BridgeRequest request, T value, JsonTypeInfo<T> type) =>
+        EncodeTyped(request.Id, request.Channel, null, value, type) ?? Error(request, "response_too_large");
 
     internal static string? Event<T>(Guid channel, string name, T value, JsonTypeInfo<T> type) =>
         EncodeTyped(0, channel, name, value, type);
@@ -92,12 +96,9 @@ internal static class BridgeProtocol
         {
             writer.WriteStartObject();
             writer.WriteNumber("v", 2);
+            writer.WriteString("channel", channel);
             if (name == null) writer.WriteNumber("id", id);
-            else
-            {
-                writer.WriteString("channel", channel);
-                writer.WriteString("event", name);
-            }
+            else writer.WriteString("event", name);
             writer.WritePropertyName("value");
             JsonSerializer.Serialize(writer, value, type);
             writer.WriteEndObject();
@@ -105,18 +106,15 @@ internal static class BridgeProtocol
         return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : null;
     }
 
-    private static string Encode(string? challenge, long id, string? value, Guid channel = default)
+    private static string Encode(Guid channel, string? challenge, long id, string? value)
     {
         var data = new ArrayBufferWriter<byte>(128);
         using (var writer = new Utf8JsonWriter(data))
         {
             writer.WriteStartObject();
             writer.WriteNumber("v", 1);
-            if (challenge != null)
-            {
-                writer.WriteString("token", challenge);
-                writer.WriteString("channel", channel);
-            }
+            writer.WriteString("channel", channel);
+            if (challenge != null) writer.WriteString("token", challenge);
             else
             {
                 writer.WriteNumber("id", id);
@@ -124,6 +122,6 @@ internal static class BridgeProtocol
             }
             writer.WriteEndObject();
         }
-        return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : Reply(id, null);
+        return data.WrittenCount <= MaxMessageLength ? Encoding.UTF8.GetString(data.WrittenSpan) : Encode(channel, null, id, null);
     }
 }

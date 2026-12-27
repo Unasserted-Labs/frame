@@ -16,6 +16,8 @@ public class BridgeTests
     private sealed class Dispatcher : IDesktopBackend
     {
         private readonly BlockingCollection<Action> queue = new();
+        private int firstReply;
+        public Guid Channel { get; private set; }
         public Native View { get; } = new();
         public Features Features => Features.Windows | Features.DocumentMessages;
         public bool Post(Action action) { queue.Add(action); return true; }
@@ -35,7 +37,10 @@ public class BridgeTests
         public string Load()
         {
             View.Load(Page);
-            return JsonSerializer.Deserialize<JsonElement>(View.Sent.Last()).GetProperty("token").GetString()!;
+            firstReply = View.Sent.Count;
+            var challenge = JsonSerializer.Deserialize<JsonElement>(View.Sent.Last());
+            Channel = challenge.GetProperty("channel").GetGuid();
+            return challenge.GetProperty("token").GetString()!;
         }
 
         public JsonElement Reply(int id)
@@ -43,11 +48,13 @@ public class BridgeTests
             JsonElement? result = null;
             DrainUntil(() =>
             {
-                foreach (var json in View.Sent)
+                foreach (var json in View.Sent.Skip(firstReply))
                 {
                     var item = JsonSerializer.Deserialize<JsonElement>(json);
                     if (item.TryGetProperty("id", out var key) && key.GetInt32() == id)
                     {
+                        Assert.Equal(Channel, item.GetProperty("channel").GetGuid());
+                        Assert.False(item.TryGetProperty("token", out _));
                         result = item;
                         return true;
                     }
@@ -59,6 +66,41 @@ public class BridgeTests
 
         public void Send(string token, int id, object payload, string command = "read", int timeoutMs = 5000) =>
             View.Receive(Page, JsonSerializer.Serialize(new { v = 2, token, id, command, payload, timeoutMs }));
+    }
+
+    [Fact]
+    public void ReloadScopesReusedIdsToANewChannelWhileResumePreservesIt()
+    {
+        var backend = new Dispatcher();
+        new FrameApp(backend, true).Run(ui =>
+        {
+            var window = ui.Open("main", new("Test", Page) { OnClose = CloseBehavior.Hide }, w =>
+            {
+                w.Bind("large", () => new string('猫', 32_768));
+                w.BindAsync("read", BridgeJson.Default.Int32, BridgeJson.Default.Int32,
+                    (index, _) => ValueTask.FromResult(index));
+            });
+            Guid previous = Guid.Empty;
+            for (var page = 1; page <= 2; page++)
+            {
+                var token = backend.Load();
+                Assert.NotEqual(previous, backend.Channel);
+                previous = backend.Channel;
+                backend.Send(token, 1, page);
+                Assert.Equal(page, backend.Reply(1).GetProperty("value").GetInt32());
+                backend.Send(token, 2, false);
+                Assert.Equal("invalid_payload", backend.Reply(2).GetProperty("error").GetString());
+                backend.View.Receive(Page, JsonSerializer.Serialize(new { v = 1, token, id = 3, command = "large" }));
+                Assert.Equal(JsonValueKind.Null, backend.Reply(3).GetProperty("value").ValueKind);
+
+                window.Dismiss();
+                window.Show();
+                var resume = JsonSerializer.Deserialize<JsonElement>(backend.View.Sent.Last());
+                Assert.True(resume.GetProperty("resumed").GetBoolean());
+                Assert.Equal(backend.Channel, resume.GetProperty("channel").GetGuid());
+                Assert.False(resume.TryGetProperty("token", out _));
+            }
+        });
     }
 
     [Fact]

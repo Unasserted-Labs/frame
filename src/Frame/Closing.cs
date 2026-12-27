@@ -14,6 +14,17 @@ public enum WindowCloseReason
     Quit
 }
 
+/// <summary>Admission of new work in a renderer participating in a desktop session quit.</summary>
+public enum SessionQuitState
+{
+    /// <summary>Normal operation, including the initial round of close checks.</summary>
+    Running,
+    /// <summary>Pause application edits until the session owner decides.</summary>
+    Prepared,
+    /// <summary>The owner accepted the quit. Keep edits paused through shutdown.</summary>
+    Committed
+}
+
 /// <summary>Set Cancel synchronously to keep the window open.</summary>
 public sealed class WindowClosingEventArgs(WindowCloseReason reason) : CancelEventArgs
 {
@@ -49,7 +60,7 @@ public sealed partial class FrameApp
 
     internal bool ApproveClose(FrameWindow window, WindowCloseReason reason)
     {
-        if (deciding || stopping) return false;
+        if (deciding || stopping || QuitState != SessionQuitState.Running) return false;
         deciding = true;
         try
         {
@@ -64,19 +75,82 @@ public sealed partial class FrameApp
     internal Action? SessionQuit { get; set; }
     internal long QuitRevision { get; private set; }
 
+    /// <summary>Read on the dispatcher before admitting an application edit.</summary>
+    public SessionQuitState QuitState { get; private set; }
+
     /// <summary>
-    /// Withdraw pending consent if application state changes during a multi-process quit.
-    /// Call on the dispatcher. Opening a window already invalidates prior consent.
+    /// Raised synchronously on the dispatcher before a renderer makes a binding promise,
+    /// then again on abort (Running) or acceptance (Committed). Pause edits on Prepared.
+    /// Call InvalidateQuit inside that notification if the application cannot pause.
+    /// </summary>
+    public event Action<SessionQuitState>? QuitStateChanged;
+
+    /// <summary>
+    /// Withdraw pending consent on the dispatcher before changing application state.
+    /// Throws InvalidOperationException once the renderer has promised to stay paused.
+    /// Opening a window already invalidates prior consent.
     /// </summary>
     public void InvalidateQuit()
     {
         VerifyAccess();
+        if (!deciding) RequireRunning();
         ++QuitRevision;
+    }
+
+    private void RequireRunning()
+    {
+        if (QuitState != SessionQuitState.Running)
+            throw new InvalidOperationException("The renderer is paused for a session quit.");
+    }
+
+    internal bool PrepareQuit(long? approvedRevision)
+    {
+        VerifyAccess();
+        if (deciding || stopping || QuitState != SessionQuitState.Running || approvedRevision != QuitRevision)
+            return false;
+        // Close admission before notifying the application. A modal callback can pump messages.
+        deciding = true;
+        try
+        {
+            if (SetQuitState(SessionQuitState.Prepared) && !stopping &&
+                QuitState == SessionQuitState.Prepared && approvedRevision == QuitRevision) return true;
+        }
+        finally { deciding = false; }
+        FinishQuit(false);
+        return false;
+    }
+
+    internal void FinishQuit(bool committed)
+    {
+        VerifyAccess();
+        if (QuitState != SessionQuitState.Prepared) return;
+        // A modal loop can deliver an abort or disconnect inside the preparation
+        // notification. Let PrepareQuit unwind before announcing Running to anyone.
+        if (deciding) { ++QuitRevision; return; }
+        SetQuitState(committed ? SessionQuitState.Committed : SessionQuitState.Running);
+    }
+
+    private bool SetQuitState(SessionQuitState state)
+    {
+        QuitState = state;
+        if (QuitStateChanged is not { } handlers) return true;
+        bool ok = true;
+        foreach (var handler in Delegate.EnumerateInvocationList(handlers))
+        {
+            try { handler(state); }
+            catch (Exception error)
+            {
+                // Fail closed during preparation, but always notify the remaining listeners on abort.
+                Trace.TraceError("FRAME quit state handler threw {0}.", error.GetType().Name);
+                ok = false;
+            }
+        }
+        return ok;
     }
 
     private bool ApproveQuit()
     {
-        if (deciding || stopping) return false;
+        if (deciding || stopping || QuitState != SessionQuitState.Running) return false;
         if (SessionQuit != null)
         {
             // Keep the requesting renderer alive until all peers have agreed.
@@ -91,7 +165,7 @@ public sealed partial class FrameApp
     internal bool CanQuit()
     {
         VerifyAccess();
-        if (deciding || stopping) return false;
+        if (deciding || stopping || QuitState != SessionQuitState.Running) return false;
         deciding = true;
         try
         {

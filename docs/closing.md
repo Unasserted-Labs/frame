@@ -89,7 +89,40 @@ Use `DesktopSession` when the tray belongs to a separate owner process. Start it
 
 The built-in tray Quit command, Command-Q in a watched renderer, and `ui.Exit()` in that renderer all request a session quit. Use `window.Close()` to close only one window. A custom owner command can await `session.RequestQuitAsync()`. A true result means the owner invoked its stop callback. The owner should then dispose the session as part of shutdown.
 
-Each renderer runs its normal `Quitting` and `Closing` checks. All must agree within five seconds. A missing watcher, a timeout, a veto or a change of participants cancels the request. The owner checks that approvals are still current without running the handlers twice. Opening a window invalidates a prior vote automatically. Call `ui.InvalidateQuit()` on the dispatcher if application state changes while peers are deciding. A final approval is a commitment to shut down. Keep recoverable state outside the view.
+Each renderer runs its normal `Quitting` and `Closing` checks once. The owner then asks each renderer to prepare for shutdown. Both steps share a five-second deadline. A missing watcher, timeout, veto or change of participants cancels the request.
+
+Use `ui.QuitState` on the dispatcher to coordinate application edits. FRAME raises `ui.QuitStateChanged` synchronously on that thread.
+
+| State | What the application should do |
+| --- | --- |
+| `Running` | Accept edits. Call `ui.InvalidateQuit()` immediately before changing state so an earlier approval cannot stand. Opening a new window invalidates it automatically. |
+| `Prepared` | Pause edits before returning from the notification. If pausing is unsafe, call `ui.InvalidateQuit()` inside this notification to veto. An exception from a preparation handler also vetoes. |
+| `Committed` | Keep edits paused until shutdown. The owner accepted the quit. |
+
+For example, an editor that owns its input and background writes can coordinate them as follows.
+
+```csharp
+ui.QuitStateChanged += state =>
+{
+    if (state == SessionQuitState.Prepared && !editor.TryPauseEdits())
+        ui.InvalidateQuit();
+    if (state == SessionQuitState.Running)
+        editor.ResumeEdits();
+};
+
+void ApplyEdit(string text)
+{
+    if (ui.QuitState != SessionQuitState.Running) return;
+    ui.InvalidateQuit();
+    editor.Apply(text);
+}
+```
+
+After preparation succeeds the renderer has promised to stay paused. `InvalidateQuit()` now throws `InvalidOperationException`. Gate the edit **before** modifying the document. Throughout `Prepared` and `Committed`, `Open` and `ToggleFlyout` also throw, new bridge calls return `null` (legacy) or `busy` (typed), and ordinary close and quit requests are ignored. Cancellation messages, existing workers and dispatcher posts can still run. FRAME cannot pause page-local input, timers or application workers. If they cannot pause synchronously, veto and arrange a retry once they are ready.
+
+On abort, including a peer veto or timeout, prepared renderers return to `Running` on their dispatcher. The owner sends the outcome before allowing a retry. Losing the quit channel before commitment also releases preparation and restores local quit checks. A committed renderer stays paused.
+
+After the decision, the owner allows one additional second across all renderers to send the outcome and, on acceptance, receive acknowledgments before calling the stop callback. A blocked dispatcher or a crash can prevent delivery of the final notification. Loss of the owner's input stream still forces shutdown, so keep recoverable state outside the view.
 
 For asynchronous confirmation, cancel synchronously, finish the work and post `ui.Exit` when ready to recheck. The session coalesces concurrent owner calls and remembers a renderer retry during a veto. FRAME supplies no confirmation dialog or save policy. Forced disposal and loss of the owner's input stream still bypass consent.
 

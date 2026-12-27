@@ -89,6 +89,8 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
 
     private FrameWindow CreateWindow(string id, WindowOptions options, Action<FrameWindow>? configure)
     {
+        // Recheck after a flyout close, which can pump a nested dispatcher turn.
+        RequireRunning();
         backend.Require(windows.Count == 0 ? Features.Windows : Features.Windows | Features.MultipleWindows);
         if (options.Panel != null) backend.Require(Features.StatusPanels);
         if (options.EnableEvents) backend.Require(Features.DocumentMessages);
@@ -142,6 +144,7 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
     {
         VerifyAccess();
         ObjectDisposedException.ThrowIf(stopping, this);
+        RequireRunning();
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();

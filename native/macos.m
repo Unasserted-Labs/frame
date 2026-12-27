@@ -107,7 +107,7 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSURL *source, *approved;
-@property(nonatomic, strong) WKNavigation *commit;
+@property(nonatomic, strong) WKNavigation *provisional, *commit;
 @property(nonatomic) BOOL visible, ready, suspended;
 - (void)dispose;
 - (void)show;
@@ -184,10 +184,15 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
             if (!action.targetFrame) {
                 if (_ready && action.navigationType == WKNavigationTypeLinkActivated && target)
                     emit(_key, FRAME_POPUP, target, nil);
-            } else if (action.targetFrame.mainFrame &&
-                       [self authorize:target repeatedAnchor:_ready && repeatsAnchor(view, action)]) {
-                traceStartup(_traceStart, _key, "navigation");
-                policy = WKNavigationActionPolicyAllow;
+            } else if (action.targetFrame.mainFrame) {
+                BOOL repeat = _ready && repeatsAnchor(view, action);
+                if ([self authorize:target repeatedAnchor:repeat]) {
+                    // The previous load can report cancellation between this approval
+                    // and didStartProvisionalNavigation for the new request.
+                    if (!repeat) _provisional = nil;
+                    traceStartup(_traceStart, _key, "navigation");
+                    policy = WKNavigationActionPolicyAllow;
+                }
             }
         }
     } @catch (NSException *error) { policy = WKNavigationActionPolicyCancel; }
@@ -219,8 +224,17 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
         forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
     return nil; // Never create a native popup, even for approved external links.
 }
+- (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
+    if (self.live) _provisional = navigation;
+}
+- (void)webView:(WKWebView *)view didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)navigation {
+    // An approved redirect gets another action policy check, then continues
+    // the same WKNavigation without a second didStartProvisionalNavigation.
+    if (self.live && _approved && !_provisional) _provisional = navigation;
+}
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
     if (!self.live) return;
+    _provisional = nil;
     _ready = NO;
     _commit = navigation;
     traceStartup(_traceStart, _key, "commit");
@@ -241,15 +255,21 @@ static BOOL repeatsAnchor(WKWebView *view, WKNavigationAction *action) {
         emit(_key, FRAME_LOAD_FAILED, view.URL, nil);
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    if (self.live && _approved && error.code != NSURLErrorCancelled) {
-        NSURL *failed = _approved;
-        _approved = nil;
-        emit(_key, FRAME_LOAD_FAILED, failed, nil);
-    }
+    if (!self.live || !_provisional || _provisional != navigation) return;
+    _provisional = nil;
+    NSURL *failed = _approved;
+    _approved = nil;
+    // A vetoed redirect clears the approval. In either cancellation path
+    // only an already finished, still local document can survive.
+    if (!failed || error.code == NSURLErrorCancelled) {
+        if (_ready && localURL(view.URL, _source))
+            emit(_key, FRAME_NAVIGATION_CANCELLED, view.URL, nil);
+    } else emit(_key, FRAME_LOAD_FAILED, failed, nil);
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
     _ready = NO;
     _approved = nil;
+    _provisional = nil;
     _commit = nil;
     if (self.live) emit(_key, FRAME_RENDERER_EXITED, nil, nil);
 }

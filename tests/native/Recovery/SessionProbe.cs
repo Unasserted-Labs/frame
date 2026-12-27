@@ -28,12 +28,27 @@ internal static class SessionProbe
                 throw new InvalidOperationException("Withdrawn approval must invalidate the entire round.");
             Console.WriteLine("Changed state invalidated an earlier approval.");
 
+            if (session.RequestQuitAsync().GetAwaiter().GetResult() || stops != 0 ||
+                !File.Exists(main + ".paused") || !File.Exists(tool + ".veto"))
+                throw new InvalidOperationException("A prepared renderer admitted work before a peer's veto.");
+            Wait(() => File.Exists(main + ".resumed3"));
+            Console.WriteLine("Prepared renderer blocked edits until peer veto.");
+
+            if (session.RequestQuitAsync().GetAwaiter().GetResult() || stops != 0)
+                throw new InvalidOperationException("An unanswered prepare must time out.");
+            File.WriteAllText(tool + ".release", "");
+            Wait(() => File.Exists(main + ".resumed4") && File.Exists(tool + ".resumed4"));
+            Console.WriteLine("Timed out quit released both renderers.");
+
             File.WriteAllText(main + ".request", "");
             Wait(() => Volatile.Read(ref stops) > 0);
-            if (stops != 1 || !File.Exists(main + ".4") || !File.Exists(tool + ".4") ||
+            if (stops != 1 || !File.Exists(main + ".6") || !File.Exists(tool + ".6") ||
                 File.Exists(main + ".closed") || File.Exists(tool + ".closed"))
                 throw new InvalidOperationException("Expected two approvals before teardown.");
+            // Dispose as soon as the stop callback fires, without waiting for renderer notifications.
             session.Dispose();
+            if (!File.Exists(main + ".committed") || !File.Exists(tool + ".committed"))
+                throw new InvalidOperationException("Owner shutdown overtook the commit notification.");
             if (!File.Exists(main + ".flushed") || !File.Exists(tool + ".flushed"))
                 throw new InvalidOperationException("Renderer was terminated during cleanup.");
             if (!File.Exists(main + ".closed") || !File.Exists(tool + ".closed"))
@@ -74,12 +89,41 @@ internal static class SessionProbe
                         File.WriteAllText(path + ".changed", "");
                     });
                 }
-                if (votes == 3)
+                if (votes == 5)
                 {
                     // The retry must survive even if its first vote has not yet reached the owner.
                     if (tool) Thread.Sleep(250);
                     else { request.Cancel = true; ui.Post(ui.Exit); }
                 }
+            };
+            ui.QuitStateChanged += state =>
+            {
+                if (state == SessionQuitState.Running)
+                    File.WriteAllText(path + ".resumed" + votes, "");
+                if (state == SessionQuitState.Committed)
+                    File.WriteAllText(path + ".committed", "");
+                if (state != SessionQuitState.Prepared) return;
+                if (votes == 3)
+                {
+                    // Hold the tool's final vote until the main dispatcher has returned
+                    // from its own prepare and processed an attempted edit.
+                    if (tool)
+                    {
+                        Wait(() => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "main.paused")));
+                        ui.InvalidateQuit();
+                        File.WriteAllText(path + ".veto", "");
+                    }
+                    else ui.Post(() =>
+                    {
+                        if (ui.QuitState != SessionQuitState.Prepared) return;
+                        try { ui.InvalidateQuit(); return; }
+                        catch (InvalidOperationException) { }
+                        try { ui.Open("late", options); return; }
+                        catch (InvalidOperationException) { }
+                        if (ui.WindowCount == 1) File.WriteAllText(path + ".paused", "");
+                    });
+                }
+                if (votes == 4 && tool) Wait(() => File.Exists(path + ".release"));
             };
             // A session must give both renderers their normal cleanup budget.
             ui.OnShutdown(async token =>

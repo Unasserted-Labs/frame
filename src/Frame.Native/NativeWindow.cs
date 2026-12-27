@@ -7,6 +7,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
     private bool opened, closed, failed;
     private long generation;
     public event Func<Uri, bool>? Navigating;
+    public event Action<Uri>? NavigationCancelled;
     public event Action<Uri>? Loading;
     public event Action<Uri>? Loaded;
     public event Action<Uri>? Popup;
@@ -82,6 +83,11 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
                 generation++;
                 try { return Navigating?.Invoke(uri) == true ? 1 : 0; }
                 catch (Exception) { return 0; }
+            case HostEvent.NavigationCancelled:
+                // Drop any messages queued while the page was losing authority.
+                generation++;
+                NavigationCancelled?.Invoke(uri);
+                break;
             case HostEvent.Loading:
                 generation++;
                 Loading?.Invoke(uri);

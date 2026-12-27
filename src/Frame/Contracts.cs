@@ -65,6 +65,11 @@ public interface INativeWindow
 {
     /// <summary>Ask the host before allowing a top-level navigation.</summary>
     event Func<Uri, bool>? Navigating;
+    /// <summary>
+    /// The latest approved navigation stopped before commit. Report the surviving document URI.
+    /// Ignore cancellations for superseded loads, even when they target the same URL.
+    /// </summary>
+    event Action<Uri>? NavigationCancelled { add { } remove { } }
     /// <summary>A top-level navigation committed and replaced the previous document.</summary>
     event Action<Uri>? Loading;
     /// <summary>Navigation finished. A cancelled redirect can finish without committing.</summary>

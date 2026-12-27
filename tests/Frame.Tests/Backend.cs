@@ -6,6 +6,8 @@ internal sealed class Backend : IDesktopBackend
     public List<Native> Windows { get; } = [];
     public int Stops;
     public bool Running;
+    public Exception? ShowFailure;
+    public Action<Action>? Dispatch;
     public event Func<bool>? QuitRequested;
     public void UserQuit() { if (QuitRequested?.Invoke() != false) Stop(); }
     public int Run(Action started, bool background)
@@ -15,11 +17,19 @@ internal sealed class Backend : IDesktopBackend
         finally { Running = false; }
     }
     public void Stop() => Stops++;
-    public bool Post(Action action) { if (Running) action(); return Running; }
+    public bool Post(Action action)
+    {
+        if (Running)
+        {
+            if (Dispatch == null) action();
+            else Dispatch(action);
+        }
+        return Running;
+    }
     public INativeWindow Create(WindowOptions options)
     {
         options.Validate();
-        var window = new Native();
+        var window = new Native { ShowFailure = ShowFailure };
         Windows.Add(window);
         return window;
     }
@@ -28,6 +38,7 @@ internal sealed class Backend : IDesktopBackend
 internal sealed class Native : INativeWindow
 {
     public event Func<Uri, bool>? Navigating;
+    public event Action<Uri>? NavigationCancelled;
     public event Action<Uri>? Loading;
     public event Action<Uri>? Loaded;
     public event Action<Uri>? Popup;
@@ -38,6 +49,7 @@ internal sealed class Native : INativeWindow
     public List<string> Sent { get; } = [];
     public event Func<bool>? CloseRequested;
     public bool Visible, Focused, Suspended;
+    public Exception? ShowFailure;
     public void Suspend() => Suspended = true;
     public void Resume() => Suspended = false;
     public void UserClose() { if (CloseRequested?.Invoke() != false) Close(); }
@@ -45,12 +57,17 @@ internal sealed class Native : INativeWindow
     public Func<string?, string?>? OnSaveFile;
     public string? ChooseSaveFile(string? suggestedName) => OnSaveFile?.Invoke(suggestedName);
     public bool Navigate(Uri uri) => Navigating?.Invoke(uri) == true;
+    public void CancelNavigation(Uri surviving) => NavigationCancelled?.Invoke(surviving);
     public void Commit(Uri uri) => Loading?.Invoke(uri);
     public void Finish(Uri uri) => Loaded?.Invoke(uri);
     public void Load(Uri uri) { Commit(uri); Finish(uri); }
     public void Open(Uri uri) => Popup?.Invoke(uri);
     public void Receive(Uri uri, string text) => Message?.Invoke(uri, text);
-    public void Show() => Visible = true;
+    public void Show()
+    {
+        if (ShowFailure != null) throw ShowFailure;
+        Visible = true;
+    }
     public void Hide() => Visible = false;
     public void Minimize() => Hide();
     public void Focus() => Focused = Visible = true;

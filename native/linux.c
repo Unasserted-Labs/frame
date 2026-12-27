@@ -14,6 +14,7 @@ typedef struct {
     GtkWidget *window;
     WebKitWebView *view;
     gboolean visible, committed, ready;
+    guint64 navigation, provisional;
     gint64 trace_start;
 } Window;
 
@@ -214,6 +215,10 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
             int event = w && w->ready && repeats_anchor(view, action, uri)
                 ? FRAME_CHECK_DOCUMENT : FRAME_NAVIGATING;
             allow = emit(id, event, uri, NULL) == 1;
+            // WebKitGTK serializes load signals, but may ask for the next
+            // decision before reporting cancellation of the running load.
+            if (allow && event == FRAME_NAVIGATING && find(id) &&
+                !web.webkit_navigation_action_is_redirect(action)) w->navigation++;
         }
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         WebKitResponsePolicyDecision *response = (WebKitResponsePolicyDecision *)decision;
@@ -242,9 +247,13 @@ static void load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer id
     Window *w = find(id);
     if (!w) return;
     const char *uri = web.webkit_web_view_get_uri(view);
-    if (event == WEBKIT_LOAD_STARTED) w->committed = FALSE;
+    if (event == WEBKIT_LOAD_STARTED) {
+        w->committed = FALSE;
+        w->provisional = w->navigation;
+    }
     if (event == WEBKIT_LOAD_COMMITTED) {
         trace(id, "commit");
+        w->provisional = 0;
         w->ready = FALSE;
         w->committed = TRUE;
         emit(id, FRAME_LOADING, uri, NULL);
@@ -259,16 +268,18 @@ static void load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer id
 static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const char *uri,
                             GError *error, gpointer id)
 {
-    (void)view;
-    (void)event;
-    (void)uri;
     Window *w = find(id);
+    if (!w) return TRUE;
     // FINISHED follows both successful and failed loads. Never authorize
     // the default WebKit error page, even when its displayed URI is trusted.
-    if (w) w->committed = FALSE;
-    if (!g_error_matches(error, web.webkit_network_error_quark(), WEBKIT_NETWORK_ERROR_CANCELLED) &&
-        !g_error_matches(error, web.webkit_policy_error_quark(), WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
-        emit(id, FRAME_LOAD_FAILED, uri, NULL);
+    w->committed = FALSE;
+    guint64 provisional = w->provisional;
+    w->provisional = 0;
+    if (g_error_matches(error, web.webkit_network_error_quark(), WEBKIT_NETWORK_ERROR_CANCELLED) ||
+        g_error_matches(error, web.webkit_policy_error_quark(), WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)) {
+        if (event == WEBKIT_LOAD_STARTED && w->ready && provisional && provisional == w->navigation)
+            emit(id, FRAME_NAVIGATION_CANCELLED, web.webkit_web_view_get_uri(view), NULL);
+    } else emit(id, FRAME_LOAD_FAILED, uri, NULL);
     return TRUE;
 }
 
@@ -283,8 +294,11 @@ static void message_received(WebKitUserContentManager *manager, WebKitJavascript
 {
     (void)manager;
     Window *w = find(id);
+    // After a redirect get_uri can already name the provisional destination
+    // while the old script is still running. This isn't a same-page hash change.
+    if (!w || w->provisional) return;
     JSCValue *value = web.webkit_javascript_result_get_js_value(result);
-    if (!w || !value || !web.jsc_value_is_string(value)) return;
+    if (!value || !web.jsc_value_is_string(value)) return;
     GBytes *bytes = web.jsc_value_to_string_as_bytes(value);
     gsize size;
     const char *raw = g_bytes_get_data(bytes, &size);

@@ -73,6 +73,74 @@ public class WindowRecoveryTests
         });
     }
 
+    [Theory]
+    [InlineData(CloseBehavior.Adaptive, true)]
+    [InlineData(CloseBehavior.Suspend, false)]
+    [InlineData(CloseBehavior.Hide, true)]
+    public void FailedAttachmentPreservesDismissalAndPendingRetry(CloseBehavior policy, bool focus)
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var view = ui.Open("status", Page with { OnClose = policy });
+            var original = Assert.Single(backend.Windows);
+            var failure = new WindowFailure(WindowFailureKind.RendererExited);
+            view.Failed += _ => view.Retry();
+            view.Dismiss();
+            original.Fail(failure);
+            backend.ShowFailure = new InvalidOperationException("attach failed");
+            Assert.Same(backend.ShowFailure, Assert.Throws<InvalidOperationException>(view.Show));
+            Assert.Same(failure, view.LastFailure);
+            Assert.True(view.IsRetained);
+            Assert.False(original.Visible);
+            Assert.False(view.IsClosed);
+            // A notification from the failed replacement must no longer affect this window.
+            backend.Windows[1].Close();
+            Assert.False(view.IsClosed);
+            if (!focus)
+            {
+                ui.ReleaseRetainedWindows();
+                Assert.True(view.IsClosed);
+                return;
+            }
+            backend.ShowFailure = null;
+            view.Focus();
+            Assert.Equal(3, backend.Windows.Count);
+            Assert.True(backend.Windows[2].Focused);
+            Assert.False(view.IsRetained);
+            Assert.Null(view.LastFailure);
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void QueuedExpirySurvivesFailedAttachmentOnly(bool fail)
+    {
+        using var queue = new System.Collections.Concurrent.BlockingCollection<Action>();
+        var backend = new Backend { Dispatch = queue.Add };
+        new FrameApp(backend).Run(ui =>
+        {
+            var view = ui.Open("status", Page with
+            {
+                OnClose = CloseBehavior.Adaptive, Retention = TimeSpan.FromMilliseconds(1)
+            });
+            view.Failed += _ => view.Retry();
+            view.Dismiss();
+            Assert.Single(backend.Windows).Fail(new(WindowFailureKind.RendererExited));
+            Assert.True(queue.TryTake(out var expire, TimeSpan.FromSeconds(5)));
+            if (fail)
+            {
+                backend.ShowFailure = new InvalidOperationException("attach failed");
+                Assert.Throws<InvalidOperationException>(view.Focus);
+            }
+            else view.Focus();
+            expire();
+            Assert.Equal(fail, view.IsClosed);
+            Assert.Equal(fail ? 0 : 1, ui.WindowCount);
+        });
+    }
+
     [Fact]
     public void RetriedViewCanStillBeEvictedBeforePresentation()
     {

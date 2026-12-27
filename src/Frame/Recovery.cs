@@ -48,7 +48,9 @@ public sealed partial class FrameWindow
                     OnFailure(new(WindowFailureKind.StartupTimeout));
             }), null, options.StartupTimeout, Timeout.InfiniteTimeSpan);
         }
-        Show();
+        // Attach a new native view directly. Present would resume the failed view's
+        // retention policy and cancel its eviction before this attachment succeeds.
+        Handle.Show();
     }
 
     private void StopDeadline()
@@ -90,7 +92,8 @@ public sealed partial class FrameWindow
 
     /// <summary>
     /// Recreate the failed view from its original options, preserving bindings and event subscriptions.
-    /// A dismissed view waits for Show or Focus and can still expire.
+    /// A dismissed view waits for Show or Focus and can still expire. If attachment
+    /// throws, the next presentation retries within the original retention period.
     /// The replacement starts a new document. Use bounded retries and close on persistent failure.
     /// </summary>
     public void Retry()
@@ -107,8 +110,8 @@ public sealed partial class FrameWindow
         var failure = LastFailure;
         // Attach before retiring the old view so a foreground loop never sees zero windows.
         var replacement = app.Provider.Create(options);
+        var deferred = retryOnPresent;
         retryOnPresent = false;
-        CancelExpiry();
         Unsubscribe();
         native = replacement;
         LastFailure = null;
@@ -122,11 +125,13 @@ public sealed partial class FrameWindow
                 Unsubscribe();
                 native = previous;
                 LastFailure = failure;
+                retryOnPresent = deferred;
                 Subscribe();
             }
             else previous.Close();
             throw;
         }
+        if (deferred) CancelExpiry();
         previous.Close();
     }
 }

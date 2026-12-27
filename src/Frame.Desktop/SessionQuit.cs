@@ -50,17 +50,29 @@ public sealed partial class DesktopSession
     private async Task<bool> ConsultAsync(QuitChannel[] peers)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        // The second pass checks for newly opened windows and withdrawn consent
-        // without showing prompts twice or blocking an approving dispatcher.
-        async Task<bool> AgreedAsync(bool confirm) =>
-            (await Task.WhenAll(peers.Select(peer => peer.AskAsync(confirm, deadline.Token)))).All(yes => yes);
-        if (!await AgreedAsync(false) || !await AgreedAsync(true)) return false;
+        async Task<bool> AgreedAsync(bool prepare) =>
+            (await Task.WhenAll(peers.Select(peer => peer.AskAsync(prepare, deadline.Token)))).All(yes => yes);
+        if (!await AgreedAsync(false)) return false;
 
-        lock (windows)
+        // An affirmative second vote holds admission closed on that renderer.
+        // Resolve every participant, even one whose reply missed the deadline.
+        bool committed = false;
+        try
         {
-            if (disposed || windows.Count != peers.Length ||
-                peers.Any(peer => !peer.Connected) || !peers.All(channels.ContainsValue)) return false;
-            quitAccepted = true;
+            if (!await AgreedAsync(true)) return false;
+            lock (windows)
+            {
+                if (disposed || deadline.IsCancellationRequested || windows.Count != peers.Length ||
+                    peers.Any(peer => !peer.Connected) || !peers.All(channels.ContainsValue)) return false;
+                quitAccepted = committed = true;
+            }
+        }
+        finally
+        {
+            // Never use an expired vote token for abort. Enqueue the outcome before
+            // allowing a retry or invoking a stop callback that may dispose the pipes.
+            using var delivery = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await Task.WhenAll(peers.Select(peer => peer.FinishAsync(committed, delivery.Token)));
         }
         quit!();
         return true;

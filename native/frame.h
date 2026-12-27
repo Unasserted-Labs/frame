@@ -21,7 +21,8 @@ enum frame_event {
     FRAME_CHECK_DOCUMENT, // Stateless request filter. Return 1 to allow.
     FRAME_LOAD_FAILED, // data: optional decimal HTTP status. Revoke this document.
     FRAME_RENDERER_EXITED, // Isolated to the affected window.
-    FRAME_QUIT // User requested application termination. Stop only when the callback returns 1.
+    FRAME_QUIT, // User requested application termination. Stop only when the callback returns 1.
+    FRAME_NAVIGATION_CANCELLED // Latest provisional navigation stopped. uri: surviving page.
 };
 typedef int (*frame_callback)(void *context, uint64_t id, int event,
     const char *uri, const char *data);

@@ -1,6 +1,10 @@
 # Messages between .NET and a local page
 
-Serve `FrameScript.Source` before the frontend entry point. Register commands during window configuration. Binding a command or setting `WindowOptions.EnableEvents = true` enables the document challenge and the `frame-ready` event. Each window has its own command list and event channel. Keep untrusted scripts and child frames out of privileged pages. See the [document policy](architecture.md).
+Serve `FrameScript.Source` before the frontend entry point. Register commands during window configuration. Binding a command or setting `WindowOptions.EnableEvents = true` enables the document challenge and the `frame-ready` event. Each window has its own command list. Keep untrusted scripts and child frames out of privileged pages. See the [document policy](architecture.md).
+
+Every document load gets a fresh command token and a separate delivery channel. The host puts the channel on each `call` and `invoke` reply, including errors, and on events and resume notifications. The adapter checks the channel before matching the request ID and version. A reload can safely reuse ID 1 even if the provider still has a reply queued for the previous page. Resuming a retained page keeps its channel.
+
+Serve the script from the same FRAME build as the host. The adapter ignores challenges without a channel and drops unscoped replies from older hosts. If an older host supplies a channel only for events, commands may time out. Update any cached copy of the script alongside the host.
 
 ## Typed commands
 
@@ -59,7 +63,7 @@ A failed `invoke` rejects with a `FrameError` and a stable `code`. FRAME keeps .
 | `invalid_command`, `unknown_command` | Invalid name or no matching typed handler |
 | `invalid_options`, `invalid_payload` | Invalid deadline, signal or input |
 | `request_too_large`, `response_too_large` | Message exceeds the bridge limit |
-| `busy` | Concurrent request limit reached |
+| `busy` | Concurrent request limit reached or the renderer has paused commands for a session quit |
 | `timeout`, `cancelled` | Deadline elapsed, caller aborted or document changed |
 | `handler_failed` | Application code failed or could not produce the response |
 

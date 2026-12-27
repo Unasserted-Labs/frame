@@ -13,6 +13,79 @@ public class DocumentLifetimeTests
     }
 
     [Fact]
+    public void StoppingAProvisionalNavigationPreservesTheOriginalPageAndReplayCounter()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            int ready = 0, calls = 0;
+            var window = ui.Open("main", new("Test", Page) { AdditionalPaths = ["/slow"] },
+                w => w.Bind("read", () => (++calls).ToString()));
+            window.Ready += () => ready++;
+            var view = Assert.Single(backend.Windows);
+            bool Send() => window.TryEmit("active", 1, BridgeJson.Default.Int32);
+            var original = new Uri(Page, "#first");
+            var slow = new Uri(Page, "/slow");
+            view.Load(original);
+            var proof = Assert.Single(view.Sent);
+            view.Receive(original, Request(proof));
+            Assert.True(view.Navigate(slow));
+            Assert.False(view.Navigate(new(Page, "/denied")));
+            view.CancelNavigation(slow); // The destination isn't the surviving page.
+            view.CancelNavigation(new(Page, "#other"));
+            view.CancelNavigation(new("http://127.0.0.1:9000/"));
+            Assert.False(Send());
+            view.Receive(original, Request(proof, 2));
+            view.Receive(slow, Request(proof, 2)); // GTK can report the provisional URI after a redirect.
+            Assert.Equal(1, calls);
+
+            view.CancelNavigation(original);
+            view.Receive(original, Request(proof)); // Replayed id.
+            Assert.Equal(1, calls);
+            Assert.Equal(1, ready);
+            Assert.Equal(2, view.Sent.Count);
+            Assert.True(Send());
+            using var challenge = JsonDocument.Parse(proof);
+            using var message = JsonDocument.Parse(view.Sent.Last());
+            Assert.Equal(challenge.RootElement.GetProperty("channel").GetGuid(),
+                message.RootElement.GetProperty("channel").GetGuid());
+            view.Receive(original, Request(proof, 2));
+            Assert.Equal(2, calls);
+        });
+    }
+
+    [Fact]
+    public void LateCancellationCannotAuthorizeACommittedOrFailedDocument()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            int calls = 0;
+            var window = ui.Open("main", new("Test", Page), w => w.Bind("read", () => (++calls).ToString()));
+            window.Failed += _ => { };
+            var view = Assert.Single(backend.Windows);
+            view.Load(Page);
+            var proof = Assert.Single(view.Sent);
+            Assert.True(view.Navigate(Page));
+            view.Commit(Page);
+            view.CancelNavigation(Page);
+            view.Receive(Page, Request(proof));
+            Assert.False(window.TryEmit("active", 1, BridgeJson.Default.Int32));
+            Assert.Single(view.Sent);
+            view.Finish(Page);
+            view.Receive(Page, Request(proof));
+            var replacement = view.Sent.Last();
+            Assert.True(view.Navigate(Page));
+            view.Fail(new(WindowFailureKind.Navigation));
+            view.CancelNavigation(Page);
+            view.Receive(Page, Request(replacement));
+            Assert.False(window.TryEmit("active", 1, BridgeJson.Default.Int32));
+            Assert.Equal(0, calls);
+            Assert.Equal(2, view.Sent.Count);
+        });
+    }
+
+    [Fact]
     public void CancelledRedirectDoesNotReplayReadyOrResetRequestIds()
     {
         var backend = new Backend();

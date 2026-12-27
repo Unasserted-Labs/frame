@@ -21,14 +21,14 @@
   };
   const pending = new Map();
   const listeners = new Map();
-  let token, eventChannel, id = 0;
+  let token, documentChannel, id = 0;
 
   function error(code) {
     return Object.assign(new Error('FRAME: ' + code), { name: 'FrameError', code });
   }
 
   function invalidate() {
-    token = eventChannel = undefined;
+    token = documentChannel = undefined;
     for (const group of listeners.values()) group.clear();
     listeners.clear();
     for (const task of pending.values()) task.finish('cancelled');
@@ -71,24 +71,29 @@
     if (typeof raw !== 'string' || raw.length > 65536) return;
     let reply;
     try { reply = JSON.parse(raw); } catch { return; }
-    if (reply?.event !== undefined) {
-      if (token && eventChannel && reply.v === 2 && reply.channel === eventChannel &&
-          validName(reply.event) && Object.keys(reply).length === 4 &&
-          Object.prototype.hasOwnProperty.call(reply, 'value')) emit(reply);
-    } else if (reply?.v === 1 && typeof reply.token === 'string') {
+    if (typeof reply?.channel !== 'string' || !reply.channel) return;
+    if (reply.v === 1 && typeof reply.token === 'string' && reply.token && Object.keys(reply).length === 3) {
       // Preserve subscriptions installed before the initial challenge.
       if (token) invalidate();
       token = reply.token;
-      eventChannel = typeof reply.channel === 'string' ? reply.channel : undefined;
+      documentChannel = reply.channel;
       window.dispatchEvent(new Event('frame-ready'));
-    } else if (token && reply?.v === 1 && reply.resumed === true) {
+      return;
+    }
+    // A transport may deliver a queued response after a reload has reused the request id.
+    if (!token || reply.channel !== documentChannel) return;
+    if (reply.event !== undefined) {
+      if (reply.v === 2 && validName(reply.event) && Object.keys(reply).length === 4 &&
+          Object.prototype.hasOwnProperty.call(reply, 'value')) emit(reply);
+    } else if (reply.v === 1 && reply.resumed === true && Object.keys(reply).length === 3) {
       window.dispatchEvent(new Event('frame-resumed'));
     } else {
-      const task = pending.get(reply?.id);
-      if (!task || task.version !== reply.v) return;
-      if (reply.v === 1) task.finish(null, typeof reply.value === 'string' ? reply.value : null);
-      else if (typeof reply.error === 'string') task.finish(reply.error);
-      else if (Object.prototype.hasOwnProperty.call(reply, 'value')) task.finish(null, reply.value);
+      const task = pending.get(reply.id);
+      if (!task || task.version !== reply.v || Object.keys(reply).length !== 4) return;
+      if (reply.v === 2 && typeof reply.error === 'string') task.finish(reply.error);
+      else if (Object.prototype.hasOwnProperty.call(reply, 'value') &&
+               (reply.v === 2 || reply.value === null || typeof reply.value === 'string'))
+        task.finish(null, reply.value);
     }
   });
 

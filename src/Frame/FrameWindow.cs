@@ -33,6 +33,7 @@ public sealed partial class FrameWindow
         native.Closed += Detach;
         native.CloseRequested += RequestClose;
         native.Navigating += Navigate;
+        native.NavigationCancelled += OnNavigationCancelled;
         native.Loading += OnCommit;
         native.Loaded += OnLoaded;
         native.Popup += Popup;
@@ -45,6 +46,7 @@ public sealed partial class FrameWindow
         native.Closed -= Detach;
         native.CloseRequested -= RequestClose;
         native.Navigating -= Navigate;
+        native.NavigationCancelled -= OnNavigationCancelled;
         native.Loading -= OnCommit;
         native.Loaded -= OnLoaded;
         native.Popup -= Popup;

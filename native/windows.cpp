@@ -372,7 +372,16 @@ void Window::bindNavigation() {
                 if (!ok) {
                     COREWEBVIEW2_WEB_ERROR_STATUS reason{};
                     check(args->get_WebErrorStatus(&reason));
-                    if (reason == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) return;
+                    if (reason == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+                        // The navigation id above excludes superseded loads. ContentLoading
+                        // clears ready even for an error page that replaced the document.
+                        if (w.ready && !committed) {
+                            ComText source;
+                            check(sender->get_Source(&source.value));
+                            loop->send(w.id, FRAME_NAVIGATION_CANCELLED, utf8(source.value).c_str());
+                        }
+                        return;
+                    }
                 }
                 ComPtr<ICoreWebView2NavigationCompletedEventArgs2> response;
                 check(args->QueryInterface(IID_PPV_ARGS(&response)));

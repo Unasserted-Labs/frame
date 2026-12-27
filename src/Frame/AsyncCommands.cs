@@ -31,15 +31,15 @@ public sealed partial class FrameWindow
                 cancellation.ThrowIfCancellationRequested();
                 TRequest? input;
                 try { input = request.Payload.Deserialize(requestType); }
-                catch (JsonException) { return BridgeProtocol.Error(request.Id, "invalid_payload"); }
-                if (input is null) return BridgeProtocol.Error(request.Id, "invalid_payload");
+                catch (JsonException) { return BridgeProtocol.Error(request, "invalid_payload"); }
+                if (input is null) return BridgeProtocol.Error(request, "invalid_payload");
 
                 var result = await handler(input, cancellation).ConfigureAwait(false);
                 cancellation.ThrowIfCancellationRequested();
-                return BridgeProtocol.Result(request.Id, result, responseType);
+                return BridgeProtocol.Result(request, result, responseType);
             }
-            catch (OperationCanceledException) { return BridgeProtocol.Error(request.Id, "cancelled"); }
-            catch (Exception) { return BridgeProtocol.Error(request.Id, "handler_failed"); }
+            catch (OperationCanceledException) { return BridgeProtocol.Error(request, "cancelled"); }
+            catch (Exception) { return BridgeProtocol.Error(request, "handler_failed"); }
         }
     }
 
@@ -47,7 +47,7 @@ public sealed partial class FrameWindow
     {
         if (command == null || runningCommands >= BridgeProtocol.MaxConcurrent)
         {
-            native.Send(BridgeProtocol.Error(request.Id, command == null ? "unknown_command" : "busy"));
+            native.Send(BridgeProtocol.Error(request, command == null ? "unknown_command" : "busy"));
             return;
         }
 
@@ -69,7 +69,7 @@ public sealed partial class FrameWindow
             string? reply;
             try { reply = await work.WaitAsync(TimeSpan.FromMilliseconds(request.TimeoutMs), signal.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { reply = null; }
-            catch (TimeoutException) { reply = BridgeProtocol.Error(request.Id, "timeout"); }
+            catch (TimeoutException) { reply = BridgeProtocol.Error(request, "timeout"); }
 
             app.Post(() =>
             {
