@@ -330,8 +330,13 @@ void Window::bindNavigation() {
             return withWindow(weak, [&](Window& w) {
                 ComText target;
                 UINT64 next = 0;
+                BOOL redirected = FALSE;
                 check(args->get_Uri(&target.value));
                 check(args->get_NavigationId(&next));
+                check(args->get_IsRedirected(&redirected));
+                // Redirects retain their request's id. A late one must not
+                // supersede a newer approved navigation.
+                if (redirected && next != w.navigation) return;
                 if (loop->send(w.id, FRAME_NAVIGATING, utf8(target.value).c_str()) != 1 || w.closed) return;
                 w.trace("navigation");
                 w.navigation = next;
@@ -369,25 +374,28 @@ void Window::bindNavigation() {
                 const bool committed = w.committed;
                 w.committed = false;
                 check(args->get_IsSuccess(&ok));
-                if (!ok) {
-                    COREWEBVIEW2_WEB_ERROR_STATUS reason{};
-                    check(args->get_WebErrorStatus(&reason));
-                    if (reason == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
-                        // The navigation id above excludes superseded loads. ContentLoading
-                        // clears ready even for an error page that replaced the document.
-                        if (w.ready && !committed) {
-                            ComText source;
-                            check(sender->get_Source(&source.value));
-                            loop->send(w.id, FRAME_NAVIGATION_CANCELLED, utf8(source.value).c_str());
-                        }
-                        return;
-                    }
-                }
                 ComPtr<ICoreWebView2NavigationCompletedEventArgs2> response;
                 check(args->QueryInterface(IID_PPV_ARGS(&response)));
                 int status = 0;
                 check(response->get_HttpStatusCode(&status));
                 if (!ok || status >= 400) {
+                    COREWEBVIEW2_WEB_ERROR_STATUS reason{};
+                    if (!ok) check(args->get_WebErrorStatus(&reason));
+                    if (GetEnvironmentVariableW(L"FRAME_TRACE_STARTUP", nullptr, 0))
+                        std::fprintf(stderr, "FRAME WebView2 navigation error=%d http=%d committed=%d ready=%d\n",
+                            static_cast<int>(reason), status, committed, w.ready);
+                    // Stopping a provisional request (including window.stop()) can
+                    // report CONNECTION_ABORTED before the next NavigationStarting.
+                    // ContentLoading clears ready even when an error page commits.
+                    const bool cancelled = reason == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+                    if (w.ready && !committed && status < 400 &&
+                        (cancelled || reason == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED)) {
+                        ComText source;
+                        check(sender->get_Source(&source.value));
+                        loop->send(w.id, FRAME_NAVIGATION_CANCELLED, utf8(source.value).c_str());
+                        return;
+                    }
+                    if (cancelled && status < 400) return;
                     w.ready = false;
                     loop->send(w.id, FRAME_LOAD_FAILED, nullptr,
                         status >= 400 ? std::to_string(status).c_str() : nullptr);

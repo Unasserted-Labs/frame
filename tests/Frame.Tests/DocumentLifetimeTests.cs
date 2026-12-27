@@ -43,7 +43,8 @@ public class DocumentLifetimeTests
             view.Receive(original, Request(proof)); // Replayed id.
             Assert.Equal(1, calls);
             Assert.Equal(1, ready);
-            Assert.Equal(2, view.Sent.Count);
+            Assert.Equal(3, view.Sent.Count);
+            AssertCancellation(view.Sent.First(), view.Sent.Last());
             Assert.True(Send());
             using var challenge = JsonDocument.Parse(proof);
             using var message = JsonDocument.Parse(view.Sent.Last());
@@ -103,7 +104,8 @@ public class DocumentLifetimeTests
             Assert.False(view.Navigate(new("http://127.0.0.1:9000/")));
             view.Finish(Page); // WebKitGTK reports completion for the original page.
             Assert.Equal(1, ready);
-            Assert.Equal(2, view.Sent.Count);
+            Assert.Equal(3, view.Sent.Count);
+            AssertCancellation(proof, view.Sent.Last());
             view.Receive(Page, Request(proof));
             Assert.Equal(1, calls);
             view.Receive(Page, Request(proof, 2));
@@ -156,7 +158,19 @@ public class DocumentLifetimeTests
             var view = backend.Windows.Single();
             view.Load(Page);
             view.Receive(Page, Request(Assert.Single(view.Sent)));
-            Assert.Single(view.Sent);
+            Assert.Equal(2, view.Sent.Count);
+            AssertCancellation(view.Sent.First(), view.Sent.Last());
         });
+    }
+
+    private static void AssertCancellation(string challenge, string message)
+    {
+        using var before = JsonDocument.Parse(challenge);
+        using var after = JsonDocument.Parse(message);
+        var data = after.RootElement;
+        Assert.Equal(3, data.GetPropertyCount());
+        Assert.Equal(1, data.GetProperty("v").GetInt32());
+        Assert.Equal(before.RootElement.GetProperty("channel").GetGuid(), data.GetProperty("channel").GetGuid());
+        Assert.Equal(1, data.GetProperty("cancelThrough").GetInt32());
     }
 }

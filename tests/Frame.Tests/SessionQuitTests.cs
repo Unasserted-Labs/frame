@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace Frame.Tests;
@@ -6,6 +7,31 @@ public class SessionQuitTests
 {
     private static readonly Uri Page = new("http://127.0.0.1:5123/");
     private static readonly WindowOptions Options = new("Notes", Page);
+
+    // Reproduce the ordering without starting a platform tray or racing a child process.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "pendingQuit")]
+    private static extern ref Task<bool>? PendingQuit(DesktopSession session);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "quit")]
+    private static extern ref Action? StopCallback(DesktopSession session);
+
+    [Fact]
+    public async Task LastRendererExitDuringVoteStillStopsTraylessOwner()
+    {
+        using var session = new DesktopSession("Frame.Tests", background: false);
+        var active = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int stops = 0;
+        StopCallback(session) = () => { Interlocked.Increment(ref stops); stopped.TrySetResult(); };
+        PendingQuit(session) = active.Task;
+
+        Assert.True(session.QuitAfterRendererExit(0));
+        Assert.False(stopped.Task.IsCompleted);
+        active.SetResult(false); // The removed renderer disconnected before voting.
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(await session.RequestQuitAsync());
+        Assert.Equal(1, stops);
+    }
 
     [Fact]
     public void PreparedVoteHoldsAdmissionUntilAbortAndRetry()

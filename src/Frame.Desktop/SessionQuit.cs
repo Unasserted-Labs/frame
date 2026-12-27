@@ -23,11 +23,27 @@ public sealed partial class DesktopSession
         }
     }
 
-    private async Task RetryAfterVetoAsync(Task<bool> active)
+    // Called under the windows lock after removing the exited renderer.
+    internal bool QuitAfterRendererExit(int code)
+    {
+        if (quitAccepted) return true;
+        if (code == QuitRequested) { RendererRequestedQuit(); return true; }
+        if (windows.Count != 0 || tray?.IsVisible == true) return false;
+
+        // The departed renderer can invalidate the pending vote. Joining that vote
+        // would strand a trayless owner. Recheck for a replacement before retrying.
+        if (pendingQuit is { IsCompleted: false } active)
+            _ = RetryAfterVetoAsync(active, onlyIfEmpty: true);
+        else RequestQuit();
+        return true;
+    }
+
+    private async Task RetryAfterVetoAsync(Task<bool> active, bool onlyIfEmpty = false)
     {
         if (await active.ConfigureAwait(false)) return;
         lock (windows)
-            if (pendingQuit == active) RequestQuit();
+            if (pendingQuit == active && (!onlyIfEmpty || (windows.Count == 0 && tray?.IsVisible != true)))
+                RequestQuit();
     }
 
     /// <summary>

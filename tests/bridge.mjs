@@ -157,6 +157,23 @@ async function checkPage() {
   deliver({ v: 2, channel: nextChannel, id: newId, value: 'fresh' });
   check(await fresh === 'fresh', 'keep work for the new hash');
 
+  const interrupted = Array.from({length: 31}, () => api.invoke('search', payload));
+  const legacy = api.call('compact');
+  const cutoff = sent.at(-1).id;
+  const cancel = { v: 1, channel: nextChannel, cancelThrough: cutoff };
+  deliver({ ...cancel, channel });
+  deliver({ ...cancel, cancelThrough: cutoff + 1 });
+  deliver({ ...cancel, v: 2 });
+  await fails(api.invoke('search', payload), 'busy');
+  const cancelledBatch = Promise.all(interrupted.map(p => fails(p, 'cancelled')));
+  deliver(cancel);
+  await cancelledBatch;
+  check(await legacy === null && api.ready && readyCount === 2, 'release slots without a new challenge');
+  const afterStop = api.invoke('search', payload);
+  deliver(cancel);
+  deliver({ v: 2, channel: nextChannel, id: cutoff + 1, value: 'active' });
+  check(await afterStop === 'active', 'delayed cancellation cannot affect later requests');
+
   const batch = Array.from({length: 32}, () => api.invoke('search', payload));
   await fails(api.invoke('search', payload), 'busy');
   const all = Promise.all(batch.map(p => fails(p, 'cancelled')));

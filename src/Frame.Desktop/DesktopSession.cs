@@ -277,10 +277,7 @@ public sealed partial class DesktopSession : IDisposable
         var code = child.ExitCode;
         Close(child);
         DesktopLog.Write(id, code is 0 or QuitRequested ? DesktopEvent.RendererClosed : DesktopEvent.RendererFailed);
-        if (quitAccepted) return true;
-        if (code != QuitRequested && (windows.Count != 0 || tray?.IsVisible == true)) return false;
-        RequestQuit();
-        return true;
+        return QuitAfterRendererExit(code);
     }
 
     /// <summary>

@@ -87,6 +87,10 @@
           Object.prototype.hasOwnProperty.call(reply, 'value')) emit(reply);
     } else if (reply.v === 1 && reply.resumed === true && Object.keys(reply).length === 3) {
       window.dispatchEvent(new Event('frame-resumed'));
+    } else if (reply.v === 1 && Number.isSafeInteger(reply.cancelThrough) && reply.cancelThrough > 0 &&
+               reply.cancelThrough <= id && Object.keys(reply).length === 3) {
+      for (const [key, task] of pending)
+        if (key <= reply.cancelThrough) task.finish('cancelled');
     } else {
       const task = pending.get(reply.id);
       if (!task || task.version !== reply.v || Object.keys(reply).length !== 4) return;

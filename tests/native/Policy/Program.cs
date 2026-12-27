@@ -2,8 +2,8 @@ using System.Net;
 using System.Text.Json.Serialization;
 using Frame;
 
-// A protocol-level probe using a real WebView. The ordinary samples exercise
-// Frame.js. Here we need to deliberately replay IDs and a previous challenge.
+// First exercise the protocol directly to replay IDs and a previous challenge,
+// then use the shipping adapter to check the surviving page's pending promises.
 var builder = WebApplication.CreateSlimBuilder();
 builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
@@ -29,6 +29,21 @@ web.MapGet("/slow", async (CancellationToken cancelled) =>
     Interlocked.Increment(ref slow);
     await Task.Delay(TimeSpan.FromSeconds(30), cancelled);
 });
+
+web.MapFrameScript();
+web.MapGet("/adapter", () => Results.Text(
+    "<!doctype html><script src='/frame.js'></script><script src='/adapter.js'></script>", "text/html"));
+web.MapGet("/adapter.js", () => Results.Text("""
+    addEventListener("frame-ready", async () => {
+      const api = window.frameDesktop;
+      api.on("started", () => {
+        location.assign("/slow?adapter");
+        setTimeout(() => window.stop(), 1000);
+      });
+      const result = await api.invoke("wait", 1, {timeoutMs: 10000}).catch(e => e.code);
+      await api.call(result === "cancelled" ? "recovered" : "forbidden");
+    }, { once: true });
+    """, "application/javascript"));
 
 web.MapGet("/probe.js", () => Results.Text("""
     const edge = window.chrome?.webview;
@@ -93,6 +108,8 @@ web.MapGet("/probe.js", () => Results.Text("""
       } else if (reply.value === "fresh") {
         send(1, "forbidden"); // A valid token with a replayed id.
         send(2, "done");
+      } else if (reply.value === "done") {
+        location.assign("/adapter");
       }
     }
     if (edge) edge.addEventListener("message", e => receive(e.data));
@@ -101,31 +118,42 @@ web.MapGet("/probe.js", () => Results.Text("""
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var calls = new List<string>();
-string[] expected = ["anchor", "repeat", "sameHref", "sameHash", "reloaded", "survived", "continued", "fresh", "done"];
+string[] expected = ["anchor", "repeat", "sameHref", "sameHash", "reloaded", "survived", "continued", "fresh", "done", "recovered"];
 int ready = 0, closed = 0;
 var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
 {
     ui.Open("probe", new("FRAME policy", web.DesktopOrigin())
     {
-        AdditionalPaths = ["/next", "/slow", "/redirect"],
+        AdditionalPaths = ["/next", "/slow", "/redirect", "/adapter"],
         ExternalLink = _ => { Console.WriteLine("Unexpected handoff"); Interlocked.Increment(ref forbidden); }
     }, window =>
     {
         window.Ready += () => ready++;
         window.Closed += () => closed++;
+        window.Failed += error =>
+        {
+            Console.WriteLine($"Policy failure {error.Kind} HTTP {error.HttpStatusCode}");
+            window.Close();
+        };
+        window.BindAsync("wait", PolicyJson.Default.Int32, PolicyJson.Default.Int32, async (value, token) =>
+        {
+            ui.Post(() => window.TryEmit("started", value, PolicyJson.Default.Int32));
+            await Task.Delay(Timeout.Infinite, token);
+            return value;
+        });
         foreach (var command in expected.Append("forbidden"))
             window.Bind(command, () =>
             {
                 calls.Add(command);
                 if (command == "continued") window.TryEmit("active", 1, PolicyJson.Default.Int32);
-                if (command == "done") ui.Post(window.Close);
+                if (command == "recovered") ui.Post(window.Close);
                 return command;
             });
     });
 }, deadline.Token);
 Console.WriteLine($"Ready {ready}, closed {closed}, slow requests {slow}, forbidden requests {forbidden}, commands [{string.Join(", ", calls)}]");
-return result == 0 && !deadline.IsCancellationRequested && slow == 2 &&
-    ready == 3 && closed == 1 && forbidden == 0 &&
+return result == 0 && !deadline.IsCancellationRequested && slow == 3 &&
+    ready == 4 && closed == 1 && forbidden == 0 &&
     calls.SequenceEqual(expected) ? 0 : 1;
 
 [JsonSerializable(typeof(int))]

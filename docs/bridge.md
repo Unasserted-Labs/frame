@@ -71,6 +71,8 @@ Commands have case-sensitive names of 1–64 ASCII letters or digits. Each page 
 
 The entire typed request envelope fits in 65,536 UTF-16 code units and 32 levels of JSON nesting. Responses are limited to 65,536 encoded UTF-8 bytes. Use an application-owned endpoint for large transfers or streaming. Input is validated before dispatch. Malformed envelopes, untrusted senders and replayed sequence numbers receive no reply. A new navigation, document commit or window close invalidates outstanding work. A late callback cannot deliver its result to a replacement document.
 
+When an approved navigation stops before commit and the original document survives, the bridge keeps its subscriptions and sequence numbers. Pending calls through the last ID accepted by the host settle as `cancelled` for typed requests or null for legacy requests. Messages sent while navigation is pending can be dropped before they reach the host and remain subject to their deadlines.
+
 ## Sending events from .NET
 
 Use `TryEmit` on the dispatcher for small, one-way updates. Subscribe with `frameDesktop.on` before or after the initial challenge. A window that only publishes events can set `EnableEvents = true` without binding any commands.

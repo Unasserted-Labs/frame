@@ -78,6 +78,8 @@ internal static class BridgeProtocol
     // Keep the bridge trim-safe and avoid runtime metadata for anonymous types.
     internal static string Challenge(string token, Guid channel) => Encode(channel, token, 0, null);
     internal static string Resumed(Guid channel) => $$"""{"v":1,"channel":"{{channel}}","resumed":true}""";
+    internal static string CancelThrough(Guid channel, long id) =>
+        $$"""{"v":1,"channel":"{{channel}}","cancelThrough":{{id}}}""";
     internal static string Reply(in BridgeRequest request, string? value) =>
         Encode(request.Channel, null, request.Id, value is { Length: > MaxMessageLength } ? null : value);
     internal static string Error(in BridgeRequest request, string error) =>

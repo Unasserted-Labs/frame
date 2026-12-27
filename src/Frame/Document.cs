@@ -67,8 +67,12 @@ public sealed partial class FrameWindow
     {
         // Preserve the challenge, replay counter and event channel. Requests cancelled
         // by Navigate stay cancelled, including a picker in a nested dispatcher loop.
-        if (!committed && pending != null && Allowed(surviving) && document?.AbsoluteUri == surviving.AbsoluteUri)
-            pending = null;
+        if (committed || pending == null || !Allowed(surviving) || document?.AbsoluteUri != surviving.AbsoluteUri) return;
+        pending = null;
+        // Without pagehide, the adapter still holds promises for work we cancelled.
+        // Limit the release to ids already admitted so delayed delivery spares newer calls.
+        if (token != null && lastRequest > 0)
+            native.Send(BridgeProtocol.CancelThrough(documentChannel, lastRequest));
     }
 
     private void Loading(Uri target)
