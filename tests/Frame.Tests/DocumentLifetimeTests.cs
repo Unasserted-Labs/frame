@@ -64,6 +64,35 @@ public class DocumentLifetimeTests
     }
 
     [Fact]
+    public void HistoryRouteThenFragmentRequiresAuthenticatedTransitionAtTheAllowedDestination()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            int calls = 0;
+            var window = ui.Open("main", new("Test", Page) { AdditionalPaths = ["/jobs"] },
+                w => w.Bind("read", () => (++calls).ToString()));
+            var view = Assert.Single(backend.Windows);
+            view.Load(Page);
+            var initial = Assert.Single(view.Sent);
+            var token = JsonSerializer.Deserialize<JsonElement>(initial).GetProperty("token").GetString();
+            var target = new Uri(Page, "/jobs#details");
+            string Changed(string? proof) => JsonSerializer.Serialize(new { v = 1, id = 1, token = proof, hashChanged = true });
+            Assert.True(view.Navigate(target));
+            view.Receive(target, Request(initial));
+            view.Receive(Page, Changed(token));
+            view.Receive(target, Changed("invalid"));
+            Assert.False(window.TryEmit("active", 1, BridgeJson.Default.Int32));
+            view.Receive(target, Changed(token));
+            Assert.True(window.TryEmit("active", 1, BridgeJson.Default.Int32));
+            view.Receive(target, Request(initial));
+            Assert.Equal(0, calls);
+            view.Receive(target, Request(initial, 2));
+            Assert.Equal(1, calls);
+        });
+    }
+
+    [Fact]
     public void UnannouncedHistoryRouteNeedsLiveProofAfterTheLatestCancellation()
     {
         var backend = new Backend();

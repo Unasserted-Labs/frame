@@ -150,7 +150,8 @@ async function checkPage() {
   location.href += '#next';
   const fresh = api.invoke('search', payload);
   const newId = sent.at(-1).id;
-  dispatchEvent(new Event('hashchange'));
+  dispatchEvent(Object.assign(new Event('hashchange'), { newURL: location.href }));
+  check(sent.at(-2).hashChanged === true && sent.at(-2).token === 'B'.repeat(64), 'authenticate hash changes');
   check(sent.at(-1).cancel === oldId, 'a hash change cancels only stale work');
   await fails(stale, 'cancelled');
   deliver({ v: 2, channel: nextChannel, id: oldId, value: 'stale' });

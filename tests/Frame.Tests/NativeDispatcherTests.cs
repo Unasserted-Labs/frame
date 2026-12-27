@@ -67,6 +67,26 @@ public class NativeDispatcherTests
     }
 
     [Fact]
+    public void StopQueuedBehindPickerGetsANestedWakeWithoutAnotherPost()
+    {
+        int wakes = 0;
+        bool stopped = false;
+        var dispatcher = new NativeDispatcher(() => ++wakes > 0);
+        dispatcher.Start();
+        dispatcher.Post(() =>
+        {
+            Assert.True(dispatcher.PreparePicker());
+            Assert.Equal(2, wakes);
+            dispatcher.Dispatch();
+            Assert.True(stopped);
+        });
+        dispatcher.Post(() => { stopped = true; dispatcher.Stop(); });
+        Assert.Equal(1, wakes);
+        dispatcher.Dispatch();
+        Assert.False(dispatcher.PreparePicker());
+    }
+
+    [Fact]
     public void ModalPickerDoesNotReorderAuthenticatedMessages()
     {
         var dispatcher = new NativeDispatcher(() => true);

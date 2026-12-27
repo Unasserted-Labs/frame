@@ -36,8 +36,14 @@ web.MapGet("/adapter", () => Results.Text(
 web.MapGet("/adapter.js", () => Results.Text("""
     addEventListener("frame-ready", async () => {
       const api = window.frameDesktop;
+      history.pushState({}, "", "/next");
+      await new Promise(done => {
+        addEventListener("hashchange", done, { once: true });
+        location.hash = "details";
+      });
+      if (await api.call("atHash") !== "atHash") return;
       api.on("started", () => {
-        history.pushState({}, "", "/next");
+        history.pushState({}, "", "/adapter");
         location.assign("/slow?adapter");
         setTimeout(() => window.stop(), 1000);
       });
@@ -119,7 +125,7 @@ web.MapGet("/probe.js", () => Results.Text("""
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var calls = new List<string>();
-string[] expected = ["anchor", "repeat", "sameHref", "sameHash", "reloaded", "survived", "continued", "fresh", "done", "recovered"];
+string[] expected = ["anchor", "repeat", "sameHref", "sameHash", "reloaded", "survived", "continued", "fresh", "done", "atHash", "recovered"];
 int ready = 0, closed = 0;
 var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
 {

@@ -20,7 +20,7 @@ public static class FrameScript
 
 // Capture the host's channel at authentication. Workers must never read a newer document's channel.
 internal readonly record struct BridgeRequest(Guid Channel, long Id, string Command, JsonElement Payload = default,
-    int TimeoutMs = 0, long CancelId = 0, Guid Confirmation = default)
+    int TimeoutMs = 0, long CancelId = 0, Guid Confirmation = default, bool HashChanged = false)
 {
     public bool Typed => TimeoutMs != 0;
 }
@@ -47,6 +47,12 @@ internal static class BridgeProtocol
                 id <= lastRequest || id > 9_007_199_254_740_991L ||
                 !root.TryGetProperty("token", out var proof) || !proof.ValueEquals(token)) return false;
 
+            if (v == 1 && root.GetPropertyCount() == 4 && root.TryGetProperty("hashChanged", out var hash) &&
+                hash.ValueKind == JsonValueKind.True)
+            {
+                request = new(channel, id, string.Empty, HashChanged: true);
+                return true;
+            }
             if (v == 1 && root.GetPropertyCount() == 4 && root.TryGetProperty("confirm", out var nonce) &&
                 nonce.TryGetGuid(out var confirmation) && confirmation != Guid.Empty)
             {

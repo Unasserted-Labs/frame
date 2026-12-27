@@ -158,12 +158,13 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
     public void Resume() => Host.Execute(id, Command.Resume, 0, 0, null);
 
     public string? Choose(Picker type) =>
-        ReadPath(Host.Choose(id, type switch
+        !backend.PreparePicker() ? null : ReadPath(Host.Choose(id, type switch
         {
             Picker.Folder => 1, Picker.File => 0, _ => throw new ArgumentOutOfRangeException(nameof(type))
         }));
 
-    public string? ChooseSaveFile(string? suggestedName) => ReadPath(Host.ChooseSaveFile(id, suggestedName));
+    public string? ChooseSaveFile(string? suggestedName) =>
+        !backend.PreparePicker() ? null : ReadPath(Host.ChooseSaveFile(id, suggestedName));
 
     private static string? ReadPath(nint result)
     {

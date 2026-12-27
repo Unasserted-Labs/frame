@@ -37,6 +37,19 @@ internal sealed class NativeDispatcher(Func<bool> wake)
         }
     }
 
+    // A modal picker can block the current turn indefinitely. Give work already
+    // queued behind it a wake of its own so a lifetime stop can close the dialog.
+    internal bool PreparePicker()
+    {
+        lock (pending)
+        {
+            if (!accepting) return false;
+            if (pending.Count == 0 || wakePending) return true;
+            wakePending = wake();
+            return wakePending;
+        }
+    }
+
     public void Dispatch()
     {
         // Remember where this turn ends. A modal picker can pump another turn,

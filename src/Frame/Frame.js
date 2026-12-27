@@ -172,7 +172,13 @@
       return send(2, command, payload, timeoutMs, signal);
     }
   });
-  addEventListener('hashchange', () => {
+  addEventListener('hashchange', event => {
+    // pushState may have moved to another allowed route since our last call.
+    // Report the completed fragment transition before application listeners run.
+    if (token && event.newURL === location.href) {
+      try { channel.sendMessage(JSON.stringify({ v: 1, id: ++id, token, hashChanged: true })); }
+      catch { /* Pending work still observes its local cancellation below. */ }
+    }
     for (const task of pending.values())
       if (task.href !== location.href) task.cancel('cancelled');
   });

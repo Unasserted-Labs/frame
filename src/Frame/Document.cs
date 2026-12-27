@@ -149,14 +149,15 @@ public sealed partial class FrameWindow
             lastRequest = request.Id;
             return;
         }
-        // A history update before a hash change can also change the query without
-        // committing. Require the reported destination and proof from the existing page.
+        // History routers can change paths without a commit. A provisional URL
+        // alone cannot establish that the page completed a hash transition.
         if (pending != null && (confirmation != Guid.Empty || source.AbsoluteUri != pending.AbsoluteUri ||
-            document?.AbsolutePath != source.AbsolutePath || document.Fragment == source.Fragment)) return;
+            (!request.HashChanged && (document?.AbsolutePath != source.AbsolutePath || document.Fragment == source.Fragment)))) return;
 
         document = source;
         pending = null;
         lastRequest = request.Id;
+        if (request.HashChanged) return;
         if (request.CancelId != 0)
         {
             CancelRequest(request.CancelId);

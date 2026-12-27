@@ -82,6 +82,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
     }
 
     public bool Post(Action action) => dispatcher.Post(action);
+    internal bool PreparePicker() => dispatcher.PreparePicker();
 
     public void Stop()
     {
