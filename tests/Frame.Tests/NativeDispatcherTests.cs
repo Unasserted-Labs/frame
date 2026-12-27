@@ -42,6 +42,55 @@ public class NativeDispatcherTests
     }
 
     [Fact]
+    public async Task RejectedNativeWakePreservesOrderAndThreadAcrossRecovery()
+    {
+        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = false;
+        var backend = new NativeBackend("Test", false, () =>
+        {
+            if (!Volatile.Read(ref ready)) return false;
+            accepted.TrySetResult();
+            return true;
+        });
+        backend.Dispatcher.Start();
+        List<(int Value, int Thread)> calls = [];
+        void Record(int value) => calls.Add((value, Environment.CurrentManagedThreadId));
+        Assert.True(backend.PostRequired(() => Record(1)));
+        Assert.True(backend.PostRequired(() => Record(2)));
+        Volatile.Write(ref ready, true);
+        await accepted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(calls);
+        int owner = Environment.CurrentManagedThreadId;
+        // Synchronize with the retry loop before draining its queued work.
+        Assert.True(backend.PostRequired(() => Record(3)));
+        backend.Dispatcher.Dispatch();
+        backend.Dispatcher.Dispatch();
+        Assert.Equal([(1, owner), (2, owner), (3, owner)], calls);
+        backend.StopDispatcher();
+    }
+
+    [Fact]
+    public async Task StoppingDuringAWakeFailureEndsRetriesAndDiscardsPendingWork()
+    {
+        int attempts = 0;
+        var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new NativeBackend("Test", false, () =>
+        {
+            if (Interlocked.Increment(ref attempts) == 2) retry.TrySetResult();
+            return false;
+        });
+        backend.Dispatcher.Start();
+        void Unexpected() => Assert.Fail("Work ran after shutdown.");
+        Assert.True(backend.PostRequired(Unexpected));
+        await retry.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        backend.StopDispatcher();
+        int stoppedAt = Volatile.Read(ref attempts);
+        Assert.False(backend.PostRequired(Unexpected));
+        backend.Dispatcher.Dispatch();
+        Assert.Equal(stoppedAt, Volatile.Read(ref attempts));
+    }
+
+    [Fact]
     public void APostDuringDispatchWaitsForAnotherTurn()
     {
         var wakes = 0;

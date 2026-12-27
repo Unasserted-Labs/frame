@@ -47,7 +47,10 @@ public interface IDesktopBackend
     /// <summary>Run the dispatcher synchronously. A background loop outlives its last window.</summary>
     int Run(Action started, bool background);
 
-    /// <summary>Queue work for a later dispatcher turn. Return false if the loop cannot accept it.</summary>
+    /// <summary>
+    /// Queue work for a later dispatcher turn without waiting for execution.
+    /// Return false only if the action was rejected and will never execute.
+    /// </summary>
     bool Post(Action action);
 
     /// <summary>Stop accepting work and request shutdown of the loop and all its windows.</summary>

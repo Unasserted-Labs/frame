@@ -67,7 +67,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         if (closed) return 0;
         if (kind == HostEvent.CloseRequest) return CloseRequested?.Invoke() == false ? 0 : 1;
         if (kind == HostEvent.PanelAction && options.Panel is { } panel)
-            return backend.Post(() => { if (!closed) panel.Invoke(); }) ? 1 : 0;
+            return backend.PostRequired(() => { if (!closed) panel.Invoke(); }) ? 1 : 0;
         if (kind is HostEvent.Hidden or HostEvent.Shown) return 1;
         if (failed) return 0;
         if (kind is HostEvent.LoadFailed or HostEvent.RendererExited or HostEvent.Failed)
@@ -80,9 +80,13 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
             case HostEvent.CheckDocument:
                 return options.AllowsDocument(uri) ? 1 : 0;
             case HostEvent.Navigating:
-                generation++;
-                try { return Navigating?.Invoke(uri) == true ? 1 : 0; }
+                // A veto leaves the current page and its queued messages intact.
+                // A nested transition during policy evaluation supersedes this one.
+                var before = generation;
+                try { if (Navigating?.Invoke(uri) != true || before != generation) return 0; }
                 catch (Exception) { return 0; }
+                generation++;
+                return 1;
             case HostEvent.NavigationCancelled:
                 // Drop any messages queued while the page was losing authority.
                 generation++;
@@ -101,7 +105,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
             case HostEvent.Message when data is { Length: > 0 and <= BridgeProtocol.MaxMessageLength }:
                 // A command may show a modal picker. Leave WebView's callback first.
                 var expected = generation;
-                return backend.Post(() =>
+                return backend.PostRequired(() =>
                 {
                     if (!closed && generation == expected) Message?.Invoke(uri, data);
                 }) ? 1 : 0;
@@ -125,7 +129,7 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
         // Revoke queued messages immediately. Do not tear down a native control from its callback.
         failed = true;
         ++generation;
-        return backend.Post(() => { if (!closed) Failed?.Invoke(failure); }) ? 1 : 0;
+        return backend.PostRequired(() => { if (!closed) Failed?.Invoke(failure); }) ? 1 : 0;
     }
 
     private void Execute(Command command, int a = 0, int b = 0, string? data = null)

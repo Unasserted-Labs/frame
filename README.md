@@ -17,7 +17,7 @@ Copy index.html to the output and enter Run from the process main thread. A fore
 Use the [package and template guide](docs/distribution.md) to extract the `frame-universal-feed` CI artifact and register it in a workspace NuGet.Config. From that workspace run the following commands with .NET 10 and Node 22.
 
 ```sh
-dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.16.nupkg
+dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.17.nupkg
 dotnet new frame-react -n MyApp
 cd MyApp
 dotnet run
@@ -38,7 +38,7 @@ For a standalone .NET 10 project, use the combined feed from the template guide.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.16]" />
+  <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[0.1.0-dev.17]" />
   <None Update="index.html" CopyToOutputDirectory="PreserveNewest" />
 </ItemGroup>
 ```
@@ -47,7 +47,7 @@ Bind commands in the window configuration callback. Load `FrameScript.Source` be
 
 Use [BindAsync and frameDesktop.invoke](docs/bridge.md) for typed requests, cancellation, deadlines and concurrent calls. Keep short dispatcher operations such as native dialogs on `Bind`. An unknown authenticated legacy command resolves to null. Typed callers receive a structured error.
 
-**Upgrading to dev.16** — Deploy the host, renderers and `FrameScript.Source` together. Refresh cached bridge scripts. Replies and resume messages now carry a per-document channel. Multi-process apps can use [QuitStateChanged](docs/closing.md#multiple-renderer-processes) to pause edits while other renderers decide whether to quit.
+**Upgrading from dev.15 or earlier** — Deploy the host, renderers and `FrameScript.Source` together. Refresh cached bridge scripts. Replies and resume messages now carry a per-document channel. Multi-process apps can use [QuitStateChanged](docs/closing.md#multiple-renderer-processes) to pause edits while other renderers decide whether to quit.
 
 **Upgrading an existing React app from dev.9** — Installing the template package updates future projects. For an existing project, replace the old `FrontendSource`, `BuildFrontend` and `IncludeFrontend` definitions with the [current build target](templates/content/React/FrameStarter.csproj), keep `InstallFrontend` and update [desktop.ts](samples/React/desktop.ts). This lets Vite process added, edited and deleted assets on each build and publish. Only dependency installation stays incremental.
 
@@ -153,7 +153,7 @@ Use [window.TryEmit and frameDesktop.on](docs/bridge.md#sending-events-from-net)
 
 ## Development feed
 
-Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.16-win-x64`. The combined CI feed uses `0.1.0-dev.16` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
+Run `python eng/pack.py` to build the five libraries and template package in `artifacts/feed`. Local versions include the runtime identifier, for example `0.1.0-dev.17-win-x64`. The combined CI feed uses `0.1.0-dev.17` for Windows x64, Linux x64 and both Mac architectures. [Build and verify the packages](docs/distribution.md) explains how to publish an app for each target from one feed. The workflow does not publish to NuGet.org.
 
 To validate clean applications, run `python eng/verify-package.py --templates` in a desktop session with Node 22. CI also tests real document recovery, platform flyouts, keyboard interaction, native window lifetime, [API compatibility](DESIGN.md) and [paired performance](benchmarks). Direct Frame.PhotinoX users must migrate to FrameDesktop.Create.
 

@@ -68,7 +68,7 @@ public static class DesktopHosting
 
     private static void PostWhenStarted(Task startup, FrameApp ui, Action<FrameApp> open, CancellationToken stop)
     {
-        _ = startup.ContinueWith(start => ui.Post(() =>
+        _ = startup.ContinueWith(start => ui.PostRequired(() =>
         {
             if (!start.IsCompletedSuccessfully || stop.IsCancellationRequested) ui.Exit();
             else open(ui);

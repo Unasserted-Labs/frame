@@ -11,12 +11,18 @@ public class Hosting
 {
     // The simple test backend executes Post inline. Exercise the real dispatch
     // contract here so a worker cannot silently run the UI callback.
-    private sealed class Dispatcher : IDesktopBackend
+    private sealed class Dispatcher(int reject = 0) : IDesktopBackend
     {
         private readonly BlockingCollection<Action> work = [];
         public Features Features => Features.Windows;
         public INativeWindow Create(WindowOptions options) => new Native();
-        public bool Post(Action action) { work.Add(action); return true; }
+        public int Rejections { get; private set; }
+        public bool Post(Action action)
+        {
+            if (Interlocked.Decrement(ref reject) >= 0) { Rejections++; return false; }
+            work.Add(action);
+            return true;
+        }
         public void Stop() => work.CompleteAdding();
         public int Run(Action started, bool background)
         {
@@ -29,6 +35,43 @@ public class Hosting
             }
             return 0;
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ParallelStartupSurvivesRejectedPosts(bool fail)
+    {
+        var backend = new Dispatcher(reject: 3);
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        if (fail) builder.Services.AddHostedService<BrokenService>();
+        var host = builder.Build();
+        int opened = 0;
+        void Run() => host.RunDesktopParallel(new(backend), ui =>
+        {
+            Assert.True(ui.CheckAccess);
+            opened++;
+            ui.Exit();
+        });
+        if (fail) Assert.Equal("Service failed", Assert.Throws<ApplicationException>(Run).Message);
+        else Run();
+        Assert.Equal(fail ? 0 : 1, opened);
+        Assert.Equal(3, backend.Rejections);
+    }
+
+    [Fact]
+    public void RejectedPublicPostIsNeverReplayedAndCancellationStillStopsTheLoop()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var backend = new Dispatcher(reject: 2);
+        bool ran = false;
+        new FrameApp(backend).Run(ui =>
+        {
+            Assert.False(ui.Post(() => ran = true));
+            lifetime.Cancel();
+        }, lifetime.Token);
+        Assert.Equal(2, backend.Rejections);
+        Assert.False(ran);
     }
 
     [Fact]

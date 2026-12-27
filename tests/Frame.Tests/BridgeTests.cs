@@ -13,14 +13,19 @@ public class BridgeTests
     private static readonly Uri Page = new("http://127.0.0.1:8080/");
 
     // Keep async completions on the synchronous test loop just as the native providers do.
-    private sealed class Dispatcher : IDesktopBackend
+    private sealed class Dispatcher(int reject = 0) : IDesktopBackend
     {
         private readonly BlockingCollection<Action> queue = new();
         private int firstReply;
         public Guid Channel { get; private set; }
         public Native View { get; } = new();
         public Features Features => Features.Windows | Features.DocumentMessages;
-        public bool Post(Action action) { queue.Add(action); return true; }
+        public bool Post(Action action)
+        {
+            if (Interlocked.Decrement(ref reject) >= 0) return false;
+            queue.Add(action);
+            return true;
+        }
         public INativeWindow Create(WindowOptions options) => View;
         public void Stop() { }
         public int Run(Action started, bool background) { started(); return 0; }
@@ -177,6 +182,32 @@ public class BridgeTests
             Assert.Equal("timeout", backend.Reply(4).GetProperty("error").GetString());
             Assert.Equal("response_too_large", backend.Reply(5).GetProperty("error").GetString());
             Assert.DoesNotContain(backend.View.Sent, s => s.Contains("private"));
+        });
+    }
+
+    [Fact]
+    public void RejectedCompletionIsDeliveredOnceAndAllHandlerSlotsRemainUsable()
+    {
+        var backend = new Dispatcher(reject: 3);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        new FrameApp(backend).Run(ui =>
+        {
+            ui.Open("main", new("Test", Page), w => w.BindAsync("read", BridgeJson.Default.Int32,
+                BridgeJson.Default.Int32, async (value, ct) =>
+                {
+                    if (value != 1) await gate.Task.WaitAsync(ct);
+                    return value;
+                }));
+            var token = backend.Load();
+            backend.Send(token, 1, 1);
+            Assert.Equal(1, backend.Reply(1).GetProperty("value").GetInt32());
+            for (int id = 2; id <= 33; id++) backend.Send(token, id, id);
+            Assert.Equal(2, backend.View.Sent.Count);
+            gate.SetResult();
+            backend.DrainUntil(() => backend.View.Sent.Count == 34);
+            var ids = backend.View.Sent.Skip(1).Select(s =>
+                JsonSerializer.Deserialize<JsonElement>(s).GetProperty("value").GetInt32()).Order();
+            Assert.Equal(Enumerable.Range(1, 33), ids);
         });
     }
 

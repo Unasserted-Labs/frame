@@ -128,14 +128,14 @@ internal sealed class QuitChannel : IDisposable
                     {
                         await client.ReadExactlyAsync(bytes);
                         var ticket = BitConverter.ToInt64(bytes);
-                        if (!app.Post(() =>
+                        if (!app.PostRequired(() =>
                         {
                             if (renderer.Receive(ticket) is long vote) _ = SendAsync(vote);
                         })) return;
                     }
                 }
                 catch (Exception error) when (Disconnected(error)) { }
-                finally { app.Post(renderer.Disconnect); }
+                finally { app.PostRequired(renderer.Disconnect); }
             }
         });
     }

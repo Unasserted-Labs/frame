@@ -6,6 +6,67 @@ public class DocumentTests
 {
     private static readonly Uri Page = new("http://127.0.0.1:8080/");
 
+    private static (NativeWindow, NativeDispatcher, List<string>) QueuedWindow()
+    {
+        var backend = new NativeBackend("Test", false, () => true);
+        backend.Dispatcher.Start();
+        var native = new NativeWindow(backend, 1, new("Demo", Page));
+        List<string> delivered = [];
+        native.Message += (_, message) => delivered.Add(message);
+        return (native, backend.Dispatcher, delivered);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NavigationVetoPreservesAQueuedCommandWithoutRetry(bool throws)
+    {
+        var (native, dispatcher, delivered) = QueuedWindow();
+        native.Navigating += target => throws ? throw new InvalidOperationException() : target == Page;
+
+        Assert.Equal(1, native.OnEvent(HostEvent.Message, Page.AbsoluteUri, "once"));
+        Assert.Equal(0, native.OnEvent(HostEvent.Navigating, new Uri(Page, "/denied").AbsoluteUri, null));
+        Assert.Empty(delivered);
+        dispatcher.Dispatch();
+        Assert.Equal(["once"], delivered);
+    }
+
+    [Fact]
+    public void ApprovedNavigationAndCancellationEachInvalidateOlderQueuedMessages()
+    {
+        var (native, dispatcher, delivered) = QueuedWindow();
+        native.Navigating += _ => true;
+        void Queue(string message) => Assert.Equal(1, native.OnEvent(HostEvent.Message, Page.AbsoluteUri, message));
+
+        Queue("before");
+        Assert.Equal(1, native.OnEvent(HostEvent.Navigating, Page.AbsoluteUri, null));
+        dispatcher.Dispatch();
+        Assert.Empty(delivered);
+        Queue("during");
+        Assert.Equal(1, native.OnEvent(HostEvent.NavigationCancelled, Page.AbsoluteUri, null));
+        Queue("after");
+        dispatcher.Dispatch();
+        Assert.Equal(["after"], delivered);
+    }
+
+    [Fact]
+    public void NestedCommitSupersedesAnOutstandingNavigationDecision()
+    {
+        var (native, dispatcher, delivered) = QueuedWindow();
+        native.Navigating += _ =>
+        {
+            native.OnEvent(HostEvent.Loading, Page.AbsoluteUri, null);
+            native.OnEvent(HostEvent.Loaded, Page.AbsoluteUri, null);
+            native.OnEvent(HostEvent.Message, Page.AbsoluteUri, "current");
+            return true;
+        };
+
+        Assert.Equal(1, native.OnEvent(HostEvent.Message, Page.AbsoluteUri, "old"));
+        Assert.Equal(0, native.OnEvent(HostEvent.Navigating, Page.AbsoluteUri, null));
+        dispatcher.Dispatch();
+        Assert.Equal(["current"], delivered);
+    }
+
     [Fact]
     public void RepeatedAnchorCheckEnforcesPolicyWithoutStartingNavigation()
     {

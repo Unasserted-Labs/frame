@@ -3,11 +3,23 @@ using System.Runtime.InteropServices;
 
 namespace Frame;
 
-internal sealed class NativeBackend(string name, bool notifications) : IDesktopBackend
+internal sealed class NativeBackend : IDesktopBackend, IDispatcherOwner
 {
     private static int active;
+    private readonly string name;
+    private readonly bool notifications;
     private readonly Dictionary<ulong, NativeWindow> windows = [];
-    private readonly NativeDispatcher dispatcher = new(() => Host.Wake() != 0);
+    internal NativeDispatcher Dispatcher { get; }
+    public DispatcherPosts Posts { get; }
+
+    internal NativeBackend(string name, bool notifications, Func<bool>? wake = null)
+    {
+        this.name = name;
+        this.notifications = notifications;
+        Dispatcher = new(wake ?? (() => Host.Wake() != 0));
+        Posts = new(this);
+    }
+
     private ulong nextId;
     private Action? startup;
     private readonly LifetimeErrors errors = new();
@@ -59,7 +71,7 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         }
         finally
         {
-            dispatcher.Stop();
+            StopDispatcher();
             handle.Free();
             startup = null;
             windows.Clear();
@@ -81,15 +93,22 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         catch { windows.Remove(id); throw; }
     }
 
-    public bool Post(Action action) => dispatcher.Post(action);
-    internal bool PreparePicker() => dispatcher.PreparePicker();
+    public bool Post(Action action) => Dispatcher.Post(action);
+    internal bool PostRequired(Action action) => Posts.Post(action, retry: true);
+    internal bool PreparePicker() => Dispatcher.PreparePicker();
 
     public void Stop()
     {
         if (stopping) return;
         stopping = true;
-        dispatcher.Stop();
+        StopDispatcher();
         Host.Stop();
+    }
+
+    internal void StopDispatcher()
+    {
+        Posts.Stop();
+        Dispatcher.Stop();
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -113,11 +132,11 @@ internal sealed class NativeBackend(string name, bool notifications) : IDesktopB
         switch (kind)
         {
             case HostEvent.Started:
-                dispatcher.Start();
+                Dispatcher.Start();
                 startup!();
                 break;
             case HostEvent.Dispatch:
-                dispatcher.Dispatch();
+                Dispatcher.Dispatch();
                 break;
             case HostEvent.Quit:
                 if (QuitRequested?.Invoke() == false) return 0;

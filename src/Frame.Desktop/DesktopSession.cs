@@ -300,10 +300,10 @@ public sealed partial class DesktopSession : IDisposable
         try
         {
             while (Console.ReadLine() == "focus")
-                if (!app.Post(() => { if (!main.IsClosed) main.Focus(); })) return;
+                if (!app.PostRequired(() => { if (!main.IsClosed) main.Focus(); })) return;
         }
         catch (IOException) { }
-        app.Post(app.Stop);
+        app.PostRequired(app.Stop);
     }
 
     private void SignalExit(Process child)

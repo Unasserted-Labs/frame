@@ -71,8 +71,12 @@ public sealed partial class FrameWindow
             catch (OperationCanceledException) { reply = null; }
             catch (TimeoutException) { reply = BridgeProtocol.Error(request, "timeout"); }
 
-            app.Post(() =>
+            // Return the slot in the same dispatcher turn as a completed result.
+            // A timed-out worker that is still running must keep its slot.
+            bool completed = work.IsCompleted;
+            app.PostRequired(() =>
             {
+                if (completed) runningCommands--;
                 if (requests?.GetValueOrDefault(request.Id) != signal) return;
                 requests.Remove(request.Id);
                 signal.Dispose();
@@ -80,13 +84,13 @@ public sealed partial class FrameWindow
             });
 
             // Even a handler ignoring its token occupies a slot until it actually returns.
-            if (!work.IsCompleted)
+            if (!completed)
             {
                 try { await stop.CancelAsync().ConfigureAwait(false); }
                 catch (Exception) { /* Cancellation callbacks belong to the application. */ }
                 await work.ConfigureAwait(false);
+                app.PostRequired(() => runningCommands--);
             }
-            app.Post(() => runningCommands--);
         }
         finally { lifetime.End(); }
     }

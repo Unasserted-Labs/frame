@@ -4,6 +4,7 @@ namespace Frame;
 public sealed partial class FrameApp(IDesktopBackend backend, bool background = false)
 {
     private readonly IDesktopBackend backend = backend ?? throw new ArgumentNullException(nameof(backend));
+    private readonly DispatcherPosts posts = (backend as IDispatcherOwner)?.Posts ?? new(backend);
     private readonly Dictionary<string, FrameWindow> windows = new(StringComparer.Ordinal);
     private int entered;
     private bool unhandledFailure;
@@ -35,14 +36,14 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
             result = backend.Run(() =>
             {
                 thread = Environment.CurrentManagedThreadId;
-                registration = cancellation.Register(() => Post(Stop));
+                registration = cancellation.Register(() => PostRequired(Stop));
                 if (!cancellation.IsCancellationRequested) start(this);
             }, background);
         }
         catch (Exception error) { errors.Record(error); }
         finally
         {
-            stopping = true;
+            BeginStopping();
             errors.Attempt(() => backend.QuitRequested -= ApproveQuit);
             errors.Attempt(registration.Dispose);
             errors.Attempt(DetachWindows);
@@ -65,11 +66,18 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
         if (failures != null) throw new AggregateException("Window cleanup failed.", failures);
     }
 
-    /// <summary>Queue work from any thread. Returns false before startup or after shutdown begins.</summary>
-    public bool Post(Action action)
+    /// <summary>
+    /// Queue work from any thread. Returns false before startup, during shutdown or when the
+    /// dispatcher cannot accept the work. A rejected application callback is never replayed.
+    /// </summary>
+    public bool Post(Action action) => Post(action, retry: false);
+
+    internal bool PostRequired(Action action) => Post(action, retry: true);
+
+    private bool Post(Action action, bool retry)
     {
         ArgumentNullException.ThrowIfNull(action);
-        return thread != 0 && !stopping && backend.Post(() => { if (!stopping) action(); });
+        return thread != 0 && !stopping && posts.Post(() => { if (!stopping) action(); }, retry);
     }
 
     /// <summary>
@@ -178,8 +186,14 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
     {
         VerifyAccess();
         if (stopping) return;
-        stopping = true;
+        BeginStopping();
         backend.Stop();
+    }
+
+    private void BeginStopping()
+    {
+        stopping = true;
+        posts.Stop();
     }
 
     internal void VerifyAccess()

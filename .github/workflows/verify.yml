@@ -218,7 +218,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 4f7a512ab65e5cdab1b22a7d8544792a5f7337c1
+          ref: b9445266f03c38c10cc4c59bb5ea84c546ba1575
           path: artifacts/control
       - uses: actions/checkout@v4
         if: runner.os == 'macOS'

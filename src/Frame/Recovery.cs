@@ -42,7 +42,7 @@ public sealed partial class FrameWindow
         if (options.Panel == null)
         {
             long expected = ++attempt;
-            deadline = new Timer(_ => app.Post(() =>
+            deadline = new Timer(_ => app.PostRequired(() =>
             {
                 if (!IsClosed && expected == attempt)
                     OnFailure(new(WindowFailureKind.StartupTimeout));

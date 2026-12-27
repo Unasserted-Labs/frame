@@ -43,7 +43,7 @@ public sealed partial class FrameWindow
             && !target.IsLoopback && options.ExternalLink is { } open)
         {
             var active = navigation;
-            app.Post(() => { if (!IsClosed && document != null && active == navigation) open(target); });
+            app.PostRequired(() => { if (!IsClosed && document != null && active == navigation) open(target); });
         }
     }
 
@@ -66,7 +66,7 @@ public sealed partial class FrameWindow
             {
                 var channel = documentChannel;
                 var cutoff = lastRequest;
-                app.Post(() =>
+                app.PostRequired(() =>
                 {
                     if (!IsClosed && token != null && channel == documentChannel)
                         native.Send(BridgeProtocol.CancelThrough(channel, cutoff));

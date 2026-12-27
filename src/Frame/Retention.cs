@@ -29,7 +29,7 @@ public sealed partial class FrameWindow
             handle.Suspend();
         if (options.OnClose != CloseBehavior.Adaptive) return;
         long scheduled = ++epoch;
-        expiry = new Timer(_ => app.Post(() =>
+        expiry = new Timer(_ => app.PostRequired(() =>
         {
             if (!IsClosed && IsRetained && scheduled == epoch) Destroy();
         }), null, options.Retention, Timeout.InfiniteTimeSpan);

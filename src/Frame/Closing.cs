@@ -161,7 +161,7 @@ public sealed partial class FrameApp
             return false;
         }
         if (!CanQuit()) return false;
-        stopping = true;
+        BeginStopping();
         return true;
     }
 

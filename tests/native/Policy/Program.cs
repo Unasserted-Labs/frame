@@ -91,22 +91,23 @@ web.MapGet("/probe.js", () => Results.Text("""
       } else if (reply.value === "sameHash") {
         location.reload();
       } else if (reply.value === "reloaded") {
+        // A veto must preserve the command just posted by the original page.
+        // Send once so retrying cannot hide a dropped dispatcher callback.
+        send(2, "queued");
         location.assign("/denied");
-        // There is no JS event for a vetoed navigation. Retry the same
-        // sequence number until the original document proves it is live.
-        retry = setInterval(() => send(2, "survived"), 100);
+      } else if (reply.value === "queued") {
+        setTimeout(() => send(3, "survived"), 100);
       } else if (reply.value === "survived") {
-        clearInterval(retry);
         // The first cancellation belongs to a superseded request. The page
         // must stay blocked until the second provisional load stops too.
         location.assign("/slow?first");
         setTimeout(() => location.assign("/redirect"), 750);
-        setTimeout(() => send(3, "forbidden"), 1250);
+        setTimeout(() => send(4, "forbidden"), 1250);
         setTimeout(() => {
           window.stop();
           retry = setInterval(() => {
-            send(2, "forbidden"); // Cancelling must not reset the replay counter.
-            send(3, "continued");
+            send(3, "forbidden"); // Cancelling must not reset the replay counter.
+            send(4, "continued");
           }, 100);
         }, 1750);
       } else if (reply.event === "active" && reply.channel === delivery && reply.value === 1) {
@@ -125,7 +126,7 @@ web.MapGet("/probe.js", () => Results.Text("""
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var calls = new List<string>();
-string[] expected = ["anchor", "repeat", "sameHref", "sameHash", "reloaded", "survived", "continued", "fresh", "done", "atHash", "recovered"];
+string[] expected = ["anchor", "repeat", "sameHref", "sameHash", "reloaded", "queued", "survived", "continued", "fresh", "done", "atHash", "recovered"];
 int ready = 0, closed = 0;
 var result = web.RunDesktop(FrameDesktop.Create("FramePolicy"), ui =>
 {
