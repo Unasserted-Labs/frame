@@ -161,8 +161,15 @@ async function checkPage() {
   const legacy = api.call('compact');
   const cutoff = sent.at(-1).id;
   const cancel = { v: 1, channel: nextChannel, cancelThrough: cutoff };
+  const confirm = '309ff7d2-3acc-4aa9-89d7-50ae9912e189';
+  deliver({ v: 1, channel, confirm });
+  deliver({ v: 1, channel: nextChannel, confirm, extra: true });
+  check(sent.at(-1).id === cutoff, 'ignore stale and malformed confirmation requests');
+  deliver({ v: 1, channel: nextChannel, confirm });
+  check(sent.at(-1).id === cutoff + 1 && sent.at(-1).token === 'B'.repeat(64) &&
+        sent.at(-1).confirm === confirm, 'confirm a surviving page even with all slots busy');
   deliver({ ...cancel, channel });
-  deliver({ ...cancel, cancelThrough: cutoff + 1 });
+  deliver({ ...cancel, cancelThrough: cutoff + 2 });
   deliver({ ...cancel, v: 2 });
   await fails(api.invoke('search', payload), 'busy');
   const cancelledBatch = Promise.all(interrupted.map(p => fails(p, 'cancelled')));
@@ -171,7 +178,7 @@ async function checkPage() {
   check(await legacy === null && api.ready && readyCount === 2, 'release slots without a new challenge');
   const afterStop = api.invoke('search', payload);
   deliver(cancel);
-  deliver({ v: 2, channel: nextChannel, id: cutoff + 1, value: 'active' });
+  deliver({ v: 2, channel: nextChannel, id: cutoff + 2, value: 'active' });
   check(await afterStop === 'active', 'delayed cancellation cannot affect later requests');
 
   const batch = Array.from({length: 32}, () => api.invoke('search', payload));

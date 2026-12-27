@@ -144,6 +144,8 @@ Commands outside the map return `Promise<unknown>`. Event listeners receive the 
 
 For a hash router, keep a single entry URL. For a history router, list every additional trusted document path in `WindowOptions.AdditionalPaths` (for example, `["/jobs", "/settings"]`) and serve the entry page at those paths on reload. A history change can affect the source URL checked for bridge calls even if the browser never requested another page.
 
+If a navigation stops after an unannounced history change, FRAME asks the surviving adapter to confirm the original token with a one-time identifier. Commands and events stay paused until that proof arrives from an allowed URL. The handshake works even when all 32 application slots are in use.
+
 For streaming or large payloads, use an application-owned endpoint. Keep API paths out of `AdditionalPaths`, which grants document navigation. The React sample's content policy blocks fetch by default. If using a same-origin API, allow `connect-src 'self'` and enforce access control on the endpoint itself. A loopback listener can also receive requests from clients outside the WebView.
 
 ## Dispatcher commands

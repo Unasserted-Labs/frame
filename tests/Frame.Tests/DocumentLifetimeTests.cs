@@ -34,6 +34,14 @@ public class DocumentLifetimeTests
             view.CancelNavigation(slow); // The destination isn't the surviving page.
             view.CancelNavigation(new(Page, "#other"));
             view.CancelNavigation(new("http://127.0.0.1:9000/"));
+            Assert.Equal(4, view.Sent.Count);
+            Assert.All(view.Sent.Skip(2), item =>
+            {
+                using var envelope = JsonDocument.Parse(item);
+                Assert.Equal(3, envelope.RootElement.GetPropertyCount());
+                Assert.NotEqual(Guid.Empty, envelope.RootElement.GetProperty("confirm").GetGuid());
+                Assert.False(envelope.RootElement.TryGetProperty("token", out _));
+            });
             Assert.False(Send());
             view.Receive(original, Request(proof, 2));
             view.Receive(slow, Request(proof, 2)); // GTK can report the provisional URI after a redirect.
@@ -43,7 +51,7 @@ public class DocumentLifetimeTests
             view.Receive(original, Request(proof)); // Replayed id.
             Assert.Equal(1, calls);
             Assert.Equal(1, ready);
-            Assert.Equal(3, view.Sent.Count);
+            Assert.Equal(5, view.Sent.Count);
             AssertCancellation(view.Sent.First(), view.Sent.Last());
             Assert.True(Send());
             using var challenge = JsonDocument.Parse(proof);
@@ -51,6 +59,50 @@ public class DocumentLifetimeTests
             Assert.Equal(challenge.RootElement.GetProperty("channel").GetGuid(),
                 message.RootElement.GetProperty("channel").GetGuid());
             view.Receive(original, Request(proof, 2));
+            Assert.Equal(2, calls);
+        });
+    }
+
+    [Fact]
+    public void UnannouncedHistoryRouteNeedsLiveProofAfterTheLatestCancellation()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            int calls = 0;
+            var window = ui.Open("main", new("Test", Page) { AdditionalPaths = ["/jobs", "/slow"] },
+                w => w.Bind("read", () => (++calls).ToString()));
+            var view = Assert.Single(backend.Windows);
+            var route = new Uri(Page, "/jobs");
+            var slow = new Uri(Page, "/slow");
+            view.Load(Page);
+            var initial = Assert.Single(view.Sent);
+            using var challenge = JsonDocument.Parse(initial);
+            var token = challenge.RootElement.GetProperty("token").GetString();
+            string Proof(string? key, Guid confirm) => JsonSerializer.Serialize(new { v = 1, id = 2, token = key, confirm });
+            bool Send() => window.TryEmit("active", 1, BridgeJson.Default.Int32);
+            view.Receive(Page, Request(initial));
+            Assert.True(view.Navigate(slow));
+            view.CancelNavigation(route);
+            var stale = JsonSerializer.Deserialize<JsonElement>(view.Sent.Last()).GetProperty("confirm").GetGuid();
+            Assert.True(view.Navigate(slow));
+            view.Receive(route, Proof(token, stale));
+            Assert.False(Send());
+            view.CancelNavigation(route);
+            var current = JsonSerializer.Deserialize<JsonElement>(view.Sent.Last()).GetProperty("confirm").GetGuid();
+            Assert.NotEqual(stale, current);
+            view.Receive(route, Proof(token, stale));
+            view.Receive(route, Proof("invalid", current));
+            view.Receive(new(Page, "/denied"), Proof(token, current));
+            view.Receive(route, Request(initial, 2));
+            Assert.Equal(1, calls);
+            Assert.False(Send());
+            view.Receive(route, Proof(token, current));
+            AssertCancellation(initial, view.Sent.Last());
+            Assert.True(Send());
+            view.Receive(route, Request(initial, 2));
+            Assert.Equal(1, calls);
+            view.Receive(route, Request(initial, 3));
             Assert.Equal(2, calls);
         });
     }

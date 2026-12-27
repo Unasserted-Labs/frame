@@ -231,13 +231,22 @@ public class BridgeTests
                 backend.Send(token, 1, 2);
                 Assert.Equal("fresh", backend.Reply(1).GetProperty("value").GetString());
             }
-            else if (action == "hash") Assert.True(backend.View.Navigate(new Uri(Page, "#next")));
+            else if (action == "hash")
+            {
+                Assert.True(backend.View.Navigate(new Uri(Page, "#next")));
+                Assert.True(backend.View.Navigate(Page));
+                backend.DrainUntil(() => backend.View.Sent.Count > 1);
+                var notice = JsonSerializer.Deserialize<JsonElement>(backend.View.Sent.Last());
+                Assert.Equal(backend.Channel, notice.GetProperty("channel").GetGuid());
+                Assert.Equal(1, notice.GetProperty("cancelThrough").GetInt32());
+                Assert.False(notice.TryGetProperty("value", out _));
+            }
             else if (action == "abort")
                 backend.View.Receive(Page, JsonSerializer.Serialize(new { v = 2, token, id = 2, cancel = 1 }));
             else window.Close();
 
             backend.DrainUntil(() => cancelled);
-            Assert.Equal(action == "navigation" ? 3 : 1, backend.View.Sent.Count);
+            Assert.Equal(action switch { "navigation" => 3, "hash" => 2, _ => 1 }, backend.View.Sent.Count);
         });
     }
 

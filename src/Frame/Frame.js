@@ -87,6 +87,12 @@
           Object.prototype.hasOwnProperty.call(reply, 'value')) emit(reply);
     } else if (reply.v === 1 && reply.resumed === true && Object.keys(reply).length === 3) {
       window.dispatchEvent(new Event('frame-resumed'));
+    } else if (reply.v === 1 && typeof reply.confirm === 'string' && reply.confirm.length === 36 &&
+               Object.keys(reply).length === 3) {
+      // A history router may have changed paths without sending a command.
+      // This control reply must work even when all application slots are in use.
+      try { channel.sendMessage(JSON.stringify({ v: 1, id: ++id, token, confirm: reply.confirm })); }
+      catch { /* The host keeps the document paused without proof. */ }
     } else if (reply.v === 1 && Number.isSafeInteger(reply.cancelThrough) && reply.cancelThrough > 0 &&
                reply.cancelThrough <= id && Object.keys(reply).length === 3) {
       for (const [key, task] of pending)

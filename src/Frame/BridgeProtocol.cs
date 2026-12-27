@@ -20,7 +20,7 @@ public static class FrameScript
 
 // Capture the host's channel at authentication. Workers must never read a newer document's channel.
 internal readonly record struct BridgeRequest(Guid Channel, long Id, string Command, JsonElement Payload = default,
-    int TimeoutMs = 0, long CancelId = 0)
+    int TimeoutMs = 0, long CancelId = 0, Guid Confirmation = default)
 {
     public bool Typed => TimeoutMs != 0;
 }
@@ -47,6 +47,12 @@ internal static class BridgeProtocol
                 id <= lastRequest || id > 9_007_199_254_740_991L ||
                 !root.TryGetProperty("token", out var proof) || !proof.ValueEquals(token)) return false;
 
+            if (v == 1 && root.GetPropertyCount() == 4 && root.TryGetProperty("confirm", out var nonce) &&
+                nonce.TryGetGuid(out var confirmation) && confirmation != Guid.Empty)
+            {
+                request = new(channel, id, string.Empty, Confirmation: confirmation);
+                return true;
+            }
             if (v == 2 && root.GetPropertyCount() == 4 && root.TryGetProperty("cancel", out var target) &&
                 target.TryGetInt64(out var cancelId) && cancelId > 0 && cancelId < id)
             {
@@ -80,6 +86,8 @@ internal static class BridgeProtocol
     internal static string Resumed(Guid channel) => $$"""{"v":1,"channel":"{{channel}}","resumed":true}""";
     internal static string CancelThrough(Guid channel, long id) =>
         $$"""{"v":1,"channel":"{{channel}}","cancelThrough":{{id}}}""";
+    internal static string Confirm(Guid channel, Guid nonce) =>
+        $$"""{"v":1,"channel":"{{channel}}","confirm":"{{nonce}}"}""";
     internal static string Reply(in BridgeRequest request, string? value) =>
         Encode(request.Channel, null, request.Id, value is { Length: > MaxMessageLength } ? null : value);
     internal static string Error(in BridgeRequest request, string error) =>

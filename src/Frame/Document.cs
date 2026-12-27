@@ -9,6 +9,7 @@ public sealed partial class FrameWindow
     private string? token;
     // Scope replies, events and resume messages without exposing the request token again.
     private Guid documentChannel;
+    private Guid confirmation;
     private long lastRequest;
     private bool busy;
     private Uri? document, pending;
@@ -51,6 +52,8 @@ public sealed partial class FrameWindow
         // A denied attempt doesn't tell us whether an earlier approved load stopped.
         if (!Allowed(target)) return false;
         navigation++;
+        confirmation = default;
+        bool interrupted = busy || requests is { Count: > 0 };
         CancelRequests();
         // Uri equality ignores the fragment. This is the same document even when several
         // anchors are followed between messages.
@@ -58,6 +61,17 @@ public sealed partial class FrameWindow
         {
             document = target;
             pending = null;
+            // Rapid A -> B -> A can finish before either hashchange handler runs.
+            if (interrupted && token != null)
+            {
+                var channel = documentChannel;
+                var cutoff = lastRequest;
+                app.Post(() =>
+                {
+                    if (!IsClosed && token != null && channel == documentChannel)
+                        native.Send(BridgeProtocol.CancelThrough(channel, cutoff));
+                });
+            }
         }
         else pending = target;
         return true;
@@ -67,7 +81,24 @@ public sealed partial class FrameWindow
     {
         // Preserve the challenge, replay counter and event channel. Requests cancelled
         // by Navigate stay cancelled, including a picker in a nested dispatcher loop.
-        if (committed || pending == null || !Allowed(surviving) || document?.AbsoluteUri != surviving.AbsoluteUri) return;
+        if (committed || pending == null || document == null || !Allowed(surviving)) return;
+        if (document.AbsoluteUri != surviving.AbsoluteUri)
+        {
+            // History state can change without a bridge call. Require a fresh proof
+            // from the original page before restoring commands or sending any data.
+            if (token != null)
+            {
+                confirmation = Guid.NewGuid();
+                native.Send(BridgeProtocol.Confirm(documentChannel, confirmation));
+            }
+            return;
+        }
+        ResumeDocument();
+    }
+
+    private void ResumeDocument()
+    {
+        confirmation = default;
         pending = null;
         // Without pagehide, the adapter still holds promises for work we cancelled.
         // Limit the release to ids already admitted so delayed delivery spares newer calls.
@@ -81,6 +112,7 @@ public sealed partial class FrameWindow
         CancelRequests();
         // The old document has gone, even if the replacement fails to finish.
         document = pending = null;
+        confirmation = default;
         token = null;
         committed = true;
     }
@@ -108,11 +140,19 @@ public sealed partial class FrameWindow
     private void Receive(Uri source, string message)
     {
         if (token is not { } current || !Allowed(source)) return;
+        if (!BridgeProtocol.TryReadRequest(message, current, documentChannel, lastRequest, out var request)) return;
+        if (request.Confirmation != Guid.Empty)
+        {
+            if (pending == null || confirmation != request.Confirmation) return;
+            document = source;
+            ResumeDocument();
+            lastRequest = request.Id;
+            return;
+        }
         // A history update before a hash change can also change the query without
         // committing. Require the reported destination and proof from the existing page.
-        if (pending != null && (source.AbsoluteUri != pending.AbsoluteUri ||
+        if (pending != null && (confirmation != Guid.Empty || source.AbsoluteUri != pending.AbsoluteUri ||
             document?.AbsolutePath != source.AbsolutePath || document.Fragment == source.Fragment)) return;
-        if (!BridgeProtocol.TryReadRequest(message, current, documentChannel, lastRequest, out var request)) return;
 
         document = source;
         pending = null;

@@ -37,6 +37,7 @@ web.MapGet("/adapter.js", () => Results.Text("""
     addEventListener("frame-ready", async () => {
       const api = window.frameDesktop;
       api.on("started", () => {
+        history.pushState({}, "", "/next");
         location.assign("/slow?adapter");
         setTimeout(() => window.stop(), 1000);
       });
