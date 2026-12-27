@@ -233,6 +233,51 @@ jobs:
             artifacts/universal/NuGet.Config
           if-no-files-found: error
 
+  publish:
+    if: >-
+      github.repository == 'Unasserted-Labs/frame' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'Release FRAME ')
+    needs: [compatibility, distribution]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    concurrency: frame-nuget-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: frame-universal-feed
+          path: artifacts/release
+      - name: Check the release request and complete package set
+        id: release
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+          REQUEST: ${{ github.event.head_commit.message }}
+        run: |
+          version="$(dotnet msbuild src/Frame/Frame.csproj -nologo -getProperty:Version)"
+          test "$REQUEST" = "Release FRAME $version"
+          python3 eng/publish.py artifacts/release "$version" "$GITHUB_SHA"
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          if [[ -n "$NUGET_USER" ]]; then echo "trusted=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Sign in to NuGet with Trusted Publishing
+        id: login
+        if: steps.release.outputs.trusted == 'true'
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Publish and confirm the seven NuGet.org packages
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY || secrets.NUGET_API_KEY }}
+        run: python3 eng/publish.py artifacts/release "$RELEASE_VERSION" "$GITHUB_SHA" --publish
+
   compatibility:
     runs-on: ubuntu-latest
     steps:

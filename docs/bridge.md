@@ -198,7 +198,7 @@ Commands outside the map return `Promise<unknown>`. Event listeners receive the 
 If you want the compiler to check command names and payloads against C#, install the optional package from the [same feed](distribution.md#try-the-pr-build). The Desktop package and both templates work without it. You can use a small .NET console project for generation so your application ships without tooling and the frontend can compile after the types exist.
 
 ```sh
-dotnet add package UnassertedLabs.Frame.TypeScript --version 0.1.0-dev.22
+dotnet add package UnassertedLabs.Frame.TypeScript --version 0.1.0-preview.1
 ```
 
 Share the [SearchCommands example](#opting-in-to-strict-request-validation) between the host and generator, for example by linking the same C# source file into both projects. In the host, pass `SearchCommands.Register` to `ui.Open("main", options, SearchCommands.Register)`. In the console project, use this `Program.cs`.
