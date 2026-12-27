@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
@@ -8,6 +8,14 @@ internal enum TrayGesture { None, Select, KeyboardSelect, Menu, Notification }
 
 internal static class TrayCallback
 {
+    internal const uint StopMessage = 0x8002;
+    internal delegate bool Send(nint window, uint message, nint w, nint l);
+
+    // A full posted-message queue rejects PostMessage. Sent notifications
+    // wake the owner independently and never wait on a different thread.
+    internal static bool TryStop(nint window, Send post, Send notify) =>
+        window == 0 || post(window, StopMessage, 0, 0) || notify(window, StopMessage, 0, 0);
+
     // NOTIFYICON_VERSION_4 packs the icon ID into HIWORD(lParam). Explorer
     // can send both the mouse message and NIN_SELECT for one physical click.
     internal static TrayGesture Decode(nint l) => (((int)l >> 16) & 0xffff, (int)l & 0xffff) switch
@@ -25,7 +33,7 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
     bool attachIcon = true)
     : ThreadTray(title, items)
 {
-    const uint TrayMessage = 0x8001, StopMessage = 0x8002, RefreshMessage = 0x8003;
+    const uint TrayMessage = 0x8001, RefreshMessage = 0x8003;
 
     private volatile nint handle;
 
@@ -42,12 +50,6 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
         finally { File.Delete(file); }
     }
 
-    private static bool Checked(TrayMenuItem item)
-    {
-        try { return item.IsChecked?.Invoke() == true; }
-        catch { return false; } // Never unwind into the native message pump.
-    }
-
     private void ShowMenu(nint window)
     {
         var menu = CreatePopupMenu();
@@ -55,7 +57,10 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
         try
         {
             for (int i = 0; i < Items.Length; i++)
-                if (!AppendMenuW(menu, Checked(Items[i]) ? 8u : 0u, (nuint)(i + 1), Items[i].Label.Replace("&", "&&"))) return;
+            {
+                var check = Checked(Items[i]);
+                if (Disposed || !AppendMenuW(menu, check ? 8u : 0u, (nuint)(i + 1), Items[i].Label.Replace("&", "&&"))) return;
+            }
             // WM_CONTEXTMENU doesn't guarantee packed coordinates for version 4.
             // Prefer the icon rectangle so keyboard activations stay anchored too.
             System.Drawing.Point pos;
@@ -112,11 +117,16 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
         {
             try
             {
-                if (msg == StopMessage) { PostQuitMessage(0); return 0; }
+                if (msg is TrayCallback.StopMessage or 0x10) // WM_CLOSE
+                {
+                    EndMenu(); // Also unwind a nested TrackPopupMenu loop.
+                    PostQuitMessage(0);
+                    return 0;
+                }
                 if (msg == taskbarCreated && msg != 0)
                 {
                     Dismiss();
-                    Visible = Register(ref icon);
+                    if (!Disposed) Visible = Register(ref icon);
                     return 0;
                 }
                 if (msg == RefreshMessage)
@@ -146,8 +156,11 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
             handle = window;
             Visible = true;
             ready();
-            while (GetMessageW(out var msg, 0, 0, 0) > 0)
+            while (!Disposed)
             {
+                int result = GetMessageW(out var msg, 0, 0, 0);
+                if (result < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                if (result == 0 || Disposed) break;
                 if (popup != 0 && ProcessKey(ref msg)) continue;
                 TranslateMessage(in msg);
                 DispatchMessageW(ref msg);
@@ -171,7 +184,7 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
     private void FlyoutError(Exception ex)
     {
         Dismiss();
-        Trace.TraceError("Tray flyout failed ({0}).", ex.GetType().Name);
+        ReportFailure("Tray flyout failed", ex);
     }
 
     private protected override void RequestRefresh()
@@ -193,9 +206,7 @@ internal sealed partial class WindowsTray(string title, TrayMenuItem[] items, by
 
     protected override void RequestStop()
     {
-        var window = handle;
-        if (window == 0) return;
-        PostMessageW(window, 0x1f, 0, 0); // WM_CANCELMODE dismisses a pending popup.
-        PostMessageW(window, StopMessage, 0, 0);
+        if (!TrayCallback.TryStop(handle, PostMessageW, SendNotifyMessageW))
+            ReportStopFailure("Cannot wake the Windows tray for shutdown");
     }
 }

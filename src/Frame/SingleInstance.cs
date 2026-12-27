@@ -16,7 +16,8 @@ public sealed class SingleInstance : IDisposable
     /// <summary>
     /// Returns the primary lease or signals the running instance and returns null.
     /// The callback runs on a worker and should post to the UI without waiting.
-    /// Cancellation and timeout apply to acquisition only.
+    /// If it throws, the launching client receives an IOException and the owner can accept
+    /// subsequent activations. Cancellation and timeout apply to acquisition only.
     /// </summary>
     public static SingleInstance? Acquire(string id, Action activate, TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
@@ -62,6 +63,7 @@ public sealed class SingleInstance : IDisposable
             client.WriteAsync(new byte[] { 1 }, deadline.Token).AsTask().GetAwaiter().GetResult();
             var ack = new byte[1];
             client.ReadExactlyAsync(ack, deadline.Token).AsTask().GetAwaiter().GetResult();
+            if (ack[0] == 0) throw new IOException("The running instance could not complete activation.");
             if (ack[0] != 1) throw new InvalidDataException("Unexpected activation acknowledgment.");
             return null;
         }
@@ -93,7 +95,14 @@ public sealed class SingleInstance : IDisposable
                         var signal = new byte[1];
                         await pipe.ReadExactlyAsync(signal, deadline.Token).ConfigureAwait(false);
                         if (signal[0] != 1 || stopping.IsCancellationRequested) continue;
-                        activate();
+                        // An application fault belongs to this activation. Keep the listener
+                        // alive with the lease and never send exception details to the caller.
+                        try { activate(); }
+                        catch (Exception error)
+                        {
+                            signal[0] = 0;
+                            LifetimeErrors.Report("FRAME activation failed ({0}).", error);
+                        }
                         await pipe.WriteAsync(signal, deadline.Token).ConfigureAwait(false);
                         // Disconnect discards unread bytes on Windows. Wait for the client to close.
                         await pipe.ReadAsync(signal, deadline.Token).ConfigureAwait(false);

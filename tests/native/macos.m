@@ -9,21 +9,26 @@
 static FRTray *tray;
 static int quitRequests;
 static int closed;
+static int modalWakes;
+static BOOL stopInPicker;
 
 static void exerciseSavePanel(uint64_t owner) {
-    // The modal AppKit loop can run timers without processing the main dispatch queue.
+    // Called from the main dispatch queue or from an earlier FRAME wake.
+    // The nested panel loop must deliver a wake before this call returns.
     __block BOOL observed = NO;
-    NSTimer *cancel = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+    NSTimer *wake = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
         if (pickerOwner != owner || !picker) return;
         assert(![picker isKindOfClass:NSOpenPanel.class]);
         assert([picker.nameFieldStringValue.stringByDeletingPathExtension isEqual:@"Notes"]);
         observed = YES;
-        [picker cancel:nil];
+        [timer invalidate];
+        assert(frame_wake());
     }];
-    [NSRunLoop.mainRunLoop addTimer:cancel forMode:NSModalPanelRunLoopMode];
+    [NSRunLoop.mainRunLoop addTimer:wake forMode:NSModalPanelRunLoopMode];
     assert(frame_save_file(owner, "Notes.txt") == NULL);
-    [cancel invalidate];
-    assert(observed && !picker && !pickerOwner && windows[@(owner)].live);
+    [wake invalidate];
+    assert(observed && modalWakes == 1 && !picker && !pickerOwner);
+    assert(stopInPicker ? !running : windows[@(owner)].live);
 }
 
 static void exerciseTray(void) {
@@ -73,6 +78,11 @@ static void exerciseTray(void) {
 static int receiveEvent(void *ctx, uint64_t key, int event, const char *uri, const char *data) {
     switch (event) {
         case FRAME_STARTED:
+            if (stopInPicker) {
+                assert(frame_panel(2, "Test", "Ready", "Close"));
+                assert(frame_wake());
+                break;
+            }
             tray = [FRTray new];
             [tray receive:@[@"start", @"FRAME", @"F", @"1", @"Open", @"Quit"]];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC * 250), dispatch_get_main_queue(), ^{
@@ -80,15 +90,30 @@ static int receiveEvent(void *ctx, uint64_t key, int event, const char *uri, con
             });
             break;
         case FRAME_CLOSED: closed++; break;
+        case FRAME_DISPATCH:
+            if (stopInPicker && !picker) {
+                exerciseSavePanel(2);
+                break;
+            }
+            assert(picker && pickerOwner == 2);
+            modalWakes++;
+            if (stopInPicker) frame_stop();
+            else [picker cancel:nil];
+            break;
         case FRAME_QUIT: return ++quitRequests > 1;
         case FRAME_FAILED: abort();
     }
     return 1;
 }
 
-int main(void) {
+int main(int argc, const char *argv[]) {
+    stopInPicker = argc == 2 && !strcmp(argv[1], "--modal-stop");
     assert(frame_can_notify() == 0); // No bundle identity in this command-line test.
     assert(frame_run(NULL, receiveEvent, "FRAME", 0));
+    if (stopInPicker) {
+        assert(closed == 1 && modalWakes == 1);
+        return 0;
+    }
     assert(quitRequests == 2 && closed == 2);
     puts("AppKit tray, flyout, storage and quit checks passed");
     return 0;

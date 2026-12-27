@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 
 namespace Frame;
 
@@ -72,10 +71,10 @@ public sealed partial class FrameApp
         catch (TimeoutException)
         {
             ShutdownTimedOut = true;
-            Trace.TraceWarning("FRAME shutdown exceeded the configured deadline.");
             // Neither a blocking cancellation callback nor an uncooperative handler may
             // hold the process open. Observe late errors and release the source afterwards.
             _ = CancelLateCleanupAsync(deadline, cleanup);
+            LifetimeErrors.Warn("FRAME shutdown exceeded the configured deadline.");
         }
         finally { if (!ShutdownTimedOut) deadline.Dispose(); }
         if (!errors.IsEmpty) throw new AggregateException("FRAME shutdown callbacks failed.", errors);
@@ -86,7 +85,7 @@ public sealed partial class FrameApp
         using (deadline)
         {
             try { await Task.WhenAll(deadline.CancelAsync(), cleanup).ConfigureAwait(false); }
-            catch (Exception ex) { Trace.TraceWarning("Late cleanup ended with {0}.", ex.GetType().Name); }
+            catch (Exception ex) { LifetimeErrors.Warn($"Late cleanup ended with {ex.GetType().Name}."); }
         }
     }
 }

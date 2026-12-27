@@ -51,6 +51,23 @@ def verify_targets(here, sample, env, feed):
             print(f"Published {rid} with matching native assets")
 
 
+def verify_html_publish(project, output, env):
+    publish = ["dotnet", "publish", "-c", "Release", "-m:1", "-o", output]
+    run(publish, cwd=project, env=env, check=True)
+
+    # Extracting an updated script from a package can preserve an older timestamp.
+    assets = [project / name for name in ("index.html", "frame.js", "app.js")]
+    for asset in assets:
+        earlier = asset.stat().st_mtime - 86400
+        asset.write_bytes(asset.read_bytes() + b"\n")
+        os.utime(asset, (earlier, earlier))
+    run([*publish, "--no-restore"], cwd=project, env=env, check=True)
+    for folder in (project / "bin/Release/net10.0", output):
+        for asset in assets:
+            if (folder / asset.name).read_bytes() != asset.read_bytes():
+                raise SystemExit(f"Stale HTML asset {asset.name} in {folder}")
+
+
 def verify_react_publish(project, output, env):
     # Compile the consumer-facing declarations with the generated project's tsc.
     shutil.copyfile(ROOT / "tests/templates/check-bridge.ts", project / "check-bridge.ts")
@@ -94,8 +111,7 @@ def verify_templates(here, env, feed, version):
         if name == "React":
             verify_react_publish(here / app, output, isolated)
         else:
-            run(["dotnet", "publish", "-c", "Release", "-m:1", "-o", output],
-                cwd=here / app, env=isolated, check=True)
+            verify_html_publish(here / app, output, isolated)
         exe = app + (".exe" if os.name == "nt" else "")
         run([output / exe, "--smoke"], cwd=here, env=isolated, check=True, timeout=45)
         print(f"Started {app} from the template package")

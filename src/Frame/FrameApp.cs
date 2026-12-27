@@ -12,6 +12,7 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
     internal void ReportUnhandledFailure() => unhandledFailure = true;
     private volatile int thread;
     private volatile bool stopping;
+    internal bool IsStopping => stopping;
 
     /// <summary>Check which optional desktop features are available before using them.</summary>
     public Features Features => backend.Features;
@@ -110,7 +111,8 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
         try
         {
             configure?.Invoke(window);
-            window.Start();
+            if (stopping) window.Detach();
+            else if (!window.IsClosed) window.Start();
             return window;
         }
         catch (Exception openError)
@@ -188,6 +190,14 @@ public sealed partial class FrameApp(IDesktopBackend backend, bool background = 
         if (stopping) return;
         BeginStopping();
         backend.Stop();
+    }
+
+    internal void CloseBeforeAttachment(FrameWindow window)
+    {
+        // No native Closed event can end this foreground loop. A Closed
+        // subscriber may synchronously open a replacement under the same ID.
+        try { window.Detach(); }
+        finally { if (!background && windows.Count == 0) Stop(); }
     }
 
     private void BeginStopping()

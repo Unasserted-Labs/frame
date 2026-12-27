@@ -11,15 +11,14 @@ internal sealed class LinuxTray(string title, TrayMenuItem[] items, string iconN
     delegate void Handler(nint sender, nint data);
     delegate void NotifyHandler(nint sender, nint property, nint data);
     delegate void Popup(nint sender, uint button, uint time, nint data);
-    delegate int Idle(nint data);
 
     [DllImport(Gtk)] static extern int gtk_init_check(nint argc, nint argv);
     [DllImport(Gtk)] static extern nint gtk_status_icon_new_from_icon_name(string name);
     [DllImport(Gtk)] static extern void gtk_status_icon_set_tooltip_text(nint icon, string text);
     [DllImport(Gtk)] static extern int gtk_status_icon_is_embedded(nint icon);
     [DllImport(Gtk)] static extern void gtk_status_icon_set_visible(nint icon, int visible);
-    [DllImport(Gtk)] static extern void gtk_main();
-    [DllImport(Gtk)] static extern void gtk_main_quit();
+    [DllImport("libglib-2.0.so.0")] static extern int g_main_context_iteration(nint context, int mayBlock);
+    [DllImport("libglib-2.0.so.0")] static extern void g_main_context_wakeup(nint context);
     [DllImport(Gtk)] static extern nint gtk_menu_new();
     [DllImport(Gtk)] static extern nint gtk_menu_item_new_with_label(string label);
     [DllImport(Gtk)] static extern void gtk_menu_shell_append(nint menu, nint item);
@@ -29,10 +28,8 @@ internal sealed class LinuxTray(string title, TrayMenuItem[] items, string iconN
     [DllImport(GObject)] static extern nint g_object_ref_sink(nint obj);
     [DllImport(GObject)] static extern void g_object_unref(nint obj);
     [DllImport(GObject)] static extern ulong g_signal_connect_data(nint obj, string name, nint callback, nint data, nint destroy, int flags);
-    [DllImport("libglib-2.0.so.0")] static extern uint g_idle_add(Idle callback, nint data);
 
     static int active;
-    static readonly Idle Quit = _ => { gtk_main_quit(); return 0; };
     private volatile bool running;
 
     protected override void Pump(Action ready)
@@ -69,7 +66,9 @@ internal sealed class LinuxTray(string title, TrayMenuItem[] items, string iconN
             Visible = gtk_status_icon_is_embedded(icon) != 0;
             running = true;
             ready();
-            gtk_main();
+            // Wake the default GTK context directly. A queued idle can starve
+            // behind regular events or quit a later tray if startup timed out.
+            while (!Disposed) g_main_context_iteration(0, 1);
         }
         finally
         {
@@ -91,7 +90,7 @@ internal sealed class LinuxTray(string title, TrayMenuItem[] items, string iconN
 
     protected override void RequestStop()
     {
-        if (running) g_idle_add(Quit, 0);
+        if (running) g_main_context_wakeup(0);
     }
 
     private protected override bool Notify(string message) =>

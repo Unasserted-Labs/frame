@@ -46,6 +46,9 @@ public sealed partial class FrameWindow
     private void Present(bool focus)
     {
         var handle = Handle;
+        // Opening already schedules an initial show after successful configuration.
+        // A reentrant Show or Focus must not attach a partially configured view.
+        if (!configurationComplete) return;
         if (retryOnPresent)
         {
             ReplaceFailedView();

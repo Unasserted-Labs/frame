@@ -111,6 +111,18 @@ public partial class WindowsPopupTests
     static extern uint GetGuiResources(nint process, uint flags);
 
     [WindowsFact]
+    public async Task ClosingTheOwnerStopsThePumpBeforeDisposal()
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;
+        var title = "FRAME " + Guid.NewGuid();
+        using var tray = FrameTray.StartTray(new WindowsTray(title, [new("Open", () => { })], null, 0, attachIcon: false));
+        var owner = FindWindowW("Static", title);
+        Assert.NotEqual(0, owner);
+        Assert.True(PostMessageW(owner, 0x10, 0, 0)); // WM_CLOSE
+        await Until(() => !tray.IsVisible && FindWindowW("Static", title) == 0, "Closing the owner should stop its tray.");
+    }
+
+    [WindowsFact]
     public void MeasureNativeActivationAndCleanup()
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return;

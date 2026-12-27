@@ -7,6 +7,7 @@ internal sealed class Backend : IDesktopBackend
     public int Stops;
     public bool Running;
     public Exception? ShowFailure;
+    public bool CloseOnShow;
     public Action<Action>? Dispatch;
     public event Func<bool>? QuitRequested;
     public void UserQuit() { if (QuitRequested?.Invoke() != false) Stop(); }
@@ -29,7 +30,7 @@ internal sealed class Backend : IDesktopBackend
     public INativeWindow Create(WindowOptions options)
     {
         options.Validate();
-        var window = new Native { ShowFailure = ShowFailure };
+        var window = new Native { ShowFailure = ShowFailure, CloseOnShow = CloseOnShow };
         Windows.Add(window);
         return window;
     }
@@ -48,12 +49,13 @@ internal sealed class Native : INativeWindow
     public void Fail(WindowFailure failure) => Failed?.Invoke(failure);
     public List<string> Sent { get; } = [];
     public event Func<bool>? CloseRequested;
-    public bool Visible, Focused, Suspended;
+    public bool Visible, Focused, Suspended, CloseOnShow;
     public Exception? ShowFailure;
     public void Suspend() => Suspended = true;
     public void Resume() => Suspended = false;
     public void UserClose() { if (CloseRequested?.Invoke() != false) Close(); }
-    public string? Choose(Picker type) => null;
+    public string? Choose(Picker type) => OnChoose?.Invoke(type);
+    public Func<Picker, string?>? OnChoose;
     public Func<string?, string?>? OnSaveFile;
     public string? ChooseSaveFile(string? suggestedName) => OnSaveFile?.Invoke(suggestedName);
     public bool Navigate(Uri uri) => Navigating?.Invoke(uri) == true;
@@ -65,7 +67,9 @@ internal sealed class Native : INativeWindow
     public void Receive(Uri uri, string text) => Message?.Invoke(uri, text);
     public void Show()
     {
+        if (CloseOnShow) Close();
         if (ShowFailure != null) throw ShowFailure;
+        if (CloseOnShow) return;
         Visible = true;
     }
     public void Hide() => Visible = false;

@@ -4,6 +4,53 @@ public class ClosingTests
 {
     private static readonly WindowOptions Page = new("Notes", new("http://127.0.0.1:5123/"));
 
+    [Theory]
+    [InlineData("close")]
+    [InlineData("dismiss")]
+    [InlineData("quit")]
+    public void AReplacementDocumentRequiresFreshConsent(string operation)
+    {
+        var backend = new Backend();
+        new FrameApp(backend, background: true).Run(ui =>
+        {
+            var w = ui.Open("active", Page with { OnClose = CloseBehavior.Hide });
+            var native = Assert.Single(backend.Windows);
+            native.Load(Page.Source);
+            int checks = 0;
+            w.Closing += (_, _) =>
+            {
+                if (++checks == 1) native.Load(Page.Source);
+            };
+            Action request = operation switch { "close" => w.Close, "dismiss" => w.Dismiss, _ => ui.Exit };
+            request();
+            Assert.False(w.IsClosed || w.IsRetained);
+            Assert.Equal(0, backend.Stops);
+            request();
+            Assert.Equal(2, checks);
+            Assert.True(w.IsClosed || w.IsRetained || backend.Stops == 1);
+        });
+    }
+
+    [Fact]
+    public void ChangingDocumentBetweenRendererVotesWithdrawsPreviousApproval()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var renderer = new RendererQuit(ui);
+            ui.Open("notes", Page);
+            var view = Assert.Single(backend.Windows);
+            view.Load(Page.Source);
+            Assert.Equal(1L, renderer.Receive(1));
+            view.Load(Page.Source);
+            Assert.Equal(-2L, renderer.Receive(-2));
+            Assert.Equal(SessionQuitState.Running, ui.QuitState);
+            Assert.Equal(3L, renderer.Receive(3));
+            Assert.Equal(4L, renderer.Receive(-4));
+            renderer.Receive(RendererQuit.Abort);
+        });
+    }
+
     [Fact]
     public void StateChangeDuringQuitRequiresAnotherDecision()
     {

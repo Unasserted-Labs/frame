@@ -50,6 +50,74 @@ public class WindowOwnershipTests
     }
 
     [Fact]
+    public void ClosingOneSubscriptionCannotSkipRemainingCleanup()
+    {
+        var backend = new Backend();
+        bool cleaned = false;
+        var fault = new IOException("Cleanup");
+        new FrameApp(backend).Run(ui =>
+        {
+            var window = ui.Open("reader", Page);
+            window.Closed += () => throw fault;
+            window.Closed += () => cleaned = true;
+            Assert.Same(fault, Assert.Throws<IOException>(window.Close));
+            Assert.True(cleaned);
+            Assert.Equal(0, ui.WindowCount);
+        });
+    }
+
+    [Fact]
+    public void FailedConfigurationCannotLeaveAVisibleOrphan()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            Assert.Throws<IOException>(() => ui.Open("preview", Page, window =>
+            {
+                window.Show();
+                throw new IOException("Configuration failed");
+            }));
+            Assert.False(Assert.Single(backend.Windows).Visible);
+            Assert.Equal(0, ui.WindowCount);
+            Assert.False(ui.Open("preview", Page).IsClosed);
+        });
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ClosingDuringConfigurationRespectsForegroundLifetime(bool background, bool replace)
+    {
+        var backend = new Backend();
+        new FrameApp(backend, background).Run(ui =>
+        {
+            var view = ui.Open("preview", Page, window =>
+            {
+                if (replace) window.Closed += () => ui.Open("preview", Page);
+                window.Close();
+            });
+            Assert.True(view.IsClosed);
+            Assert.False(backend.Windows[0].Visible);
+            Assert.Equal(replace ? 1 : 0, ui.WindowCount);
+            Assert.Equal(!background && !replace ? 1 : 0, backend.Stops);
+        });
+    }
+
+    [Fact]
+    public void StoppingDuringConfigurationCannotAttachAWindowAfterTheLoopStops()
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            var window = ui.Open("preview", Page, _ => ui.Exit());
+            Assert.True(window.IsClosed);
+            Assert.False(Assert.Single(backend.Windows).Visible);
+            Assert.Equal(0, ui.WindowCount);
+        });
+    }
+
+    [Fact]
     public void FailedCloseHandlerCannotStrandAnotherWindowOrDispatcherAccess()
     {
         var app = new FrameApp(new Backend());

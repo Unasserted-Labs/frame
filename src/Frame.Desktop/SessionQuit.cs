@@ -8,7 +8,14 @@ public sealed partial class DesktopSession
     private Task<bool>? pendingQuit, retryAfter;
     private bool quitAccepted;
 
-    private void RequestQuit() => _ = RequestQuitAsync();
+    private void RequestQuit() => _ = QuitFromCommandAsync();
+
+    private async Task QuitFromCommandAsync()
+    {
+        // Native commands and renderer messages have no caller awaiting the decision.
+        try { await RequestQuitAsync().ConfigureAwait(false); }
+        catch (Exception error) { LifetimeErrors.Report("FRAME session quit failed ({0}).", error); }
+    }
 
     private void RendererRequestedQuit()
     {
@@ -28,6 +35,11 @@ public sealed partial class DesktopSession
     {
         if (quitAccepted) return true;
         if (code == QuitRequested) { RendererRequestedQuit(); return true; }
+        return QuitIfEmpty();
+    }
+
+    private bool QuitIfEmpty()
+    {
         if (windows.Count != 0 || tray?.IsVisible == true) return false;
 
         // The departed renderer can invalidate the pending vote. Joining that vote
@@ -40,7 +52,10 @@ public sealed partial class DesktopSession
 
     private async Task RetryAfterVetoAsync(Task<bool> active, bool onlyIfEmpty = false)
     {
-        if (await active.ConfigureAwait(false)) return;
+        // Only an actual veto can trigger a retry. The original caller observes
+        // failures, including a stop callback that may already have taken effect.
+        try { if (await active.ConfigureAwait(false)) return; }
+        catch (Exception) { return; }
         lock (windows)
             if (pendingQuit == active && (!onlyIfEmpty || (windows.Count == 0 && tray?.IsVisible != true)))
                 RequestQuit();
@@ -49,7 +64,8 @@ public sealed partial class DesktopSession
     /// <summary>
     /// Ask every active renderer to quit. Concurrent requests share a single decision. Calls the
     /// session's stop callback once on approval. A veto, missing reply or changed renderer set
-    /// leaves the session running. Disposal always forces shutdown.
+    /// leaves the session running. If the stop callback throws, the session disposes
+    /// its resources before propagating the error. Disposal always forces shutdown.
     /// </summary>
     public Task<bool> RequestQuitAsync()
     {
@@ -90,7 +106,15 @@ public sealed partial class DesktopSession
             using var delivery = new CancellationTokenSource(TimeSpan.FromSeconds(1));
             await Task.WhenAll(peers.Select(peer => peer.FinishAsync(committed, delivery.Token)));
         }
-        quit!();
+        try { quit!(); }
+        catch (Exception error)
+        {
+            // Committed renderers cannot resume. Close their input streams even
+            // if the application failed to initiate its own shutdown.
+            try { Dispose(); }
+            catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+            throw;
+        }
         return true;
     }
 }

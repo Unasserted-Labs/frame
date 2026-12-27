@@ -5,6 +5,69 @@ public class WindowRecoveryTests
     private static readonly WindowOptions Page = new("Desktop", new("http://127.0.0.1:5123/"));
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReplacementClosedDuringAttachmentOnlyClosesTheWindowIfShowSucceeds(bool failed)
+    {
+        var backend = new Backend();
+        new FrameApp(backend).Run(ui =>
+        {
+            int closed = 0;
+            var window = ui.Open("test", Page with { OnClose = CloseBehavior.Hide }, w => w.Bind("alive", () => "yes"));
+            window.Closed += () => closed++;
+            var failure = new WindowFailure(WindowFailureKind.RendererExited);
+            window.Failed += _ => window.Retry();
+            window.Dismiss();
+            backend.Windows[0].Fail(failure);
+            backend.CloseOnShow = true;
+            if (failed)
+            {
+                backend.ShowFailure = new IOException("Attachment rolled back");
+                Assert.Throws<IOException>(window.Show);
+                Assert.False(window.IsClosed);
+                Assert.True(window.IsRetained);
+                Assert.Same(failure, window.LastFailure);
+                Assert.Equal(0, closed);
+                backend.ShowFailure = null;
+                backend.CloseOnShow = false;
+                window.Show();
+                backend.Windows[^1].Load(Page.Source);
+                Assert.Single(backend.Windows[^1].Sent);
+                window.Close();
+            }
+            else window.Show();
+            Assert.True(window.IsClosed);
+            Assert.Equal(1, closed);
+            Assert.Equal(0, ui.WindowCount);
+        });
+    }
+
+    [Theory]
+    [InlineData("close")]
+    [InlineData("dismiss")]
+    [InlineData("quit")]
+    public void RetryDuringConfirmationDoesNotApplyApprovalToTheReplacement(string action)
+    {
+        var backend = new Backend();
+        new FrameApp(backend, background: true).Run(ui =>
+        {
+            var window = ui.Open("test", Page with { OnClose = CloseBehavior.Hide });
+            window.Failed += _ => { };
+            backend.Windows[0].Fail(new(WindowFailureKind.RendererExited));
+            int closes = 0;
+            backend.Windows[0].Closed += () => closes++;
+            window.Closing += (_, _) => window.Retry();
+            if (action == "close") window.Close();
+            else if (action == "dismiss") window.Dismiss();
+            else ui.Exit();
+            Assert.Equal(1, closes);
+            Assert.Equal(0, backend.Stops);
+            Assert.False(window.IsClosed || window.IsRetained);
+            Assert.True(backend.Windows[^1].Visible);
+        });
+    }
+
+    [Theory]
     [InlineData(WindowFailureKind.RendererExited)]
     [InlineData(WindowFailureKind.Navigation)]
     public void FailedViewIsReplacedWithoutLosingBindingsOrOtherWindows(WindowFailureKind kind)

@@ -25,7 +25,7 @@ elif sys.platform == 'darwin':
     if out.name == 'frame_tray':
         run([*flags, src / 'macos-tray.m'], check=True)
     else:
-        run([*flags, '-dynamiclib', '-framework', 'WebKit',
+        run([*flags, '-dynamiclib', '-framework', 'WebKit', '-framework', 'CoreFoundation',
              '-install_name', '@rpath/' + out.name, src / 'macos.m'], check=True)
     run(['xcrun', 'lipo', out, '-verify_arch', 'arm64', 'x86_64'], check=True)
 elif sys.platform == 'win32':

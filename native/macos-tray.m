@@ -14,7 +14,9 @@
 @property(nonatomic, strong) NSPopover *popover;
 @property(nonatomic) NSInteger revision;
 @property(nonatomic) BOOL primary;
+@property(nonatomic) BOOL disconnected;
 - (void)receive:(NSArray<NSString *> *)command;
+- (void)cancelMenuOnDisconnect:(id)sender;
 - (void)stop;
 @end
 
@@ -57,7 +59,7 @@
 - (void)selectItem:(NSMenuItem *)sender { printf("invoke %ld\n", (long)sender.tag); }
 
 - (void)openMenu:(NSString *)states {
-    if ((NSUInteger)_menu.numberOfItems != states.length) return;
+    if (_disconnected || (NSUInteger)_menu.numberOfItems != states.length) return;
     for (NSMenuItem *entry in _menu.itemArray)
         entry.state = [states characterAtIndex:entry.tag] == '1' ? NSControlStateValueOn : NSControlStateValueOff;
     NSStatusBarButton *button = _item.button;
@@ -131,8 +133,13 @@
                ([op isEqual:@"show"] || ([op isEqual:@"update"] && _popover.shown))) [self show:args];
 }
 
-- (void)stop {
+- (void)cancelMenuOnDisconnect:(id)sender {
+    _disconnected = YES;
     [_menu cancelTracking];
+}
+
+- (void)stop {
+    [self cancelMenuOnDisconnect:nil];
     [_popover close];
     if (_item) [NSStatusBar.systemStatusBar removeStatusItem:_item];
     [NSApp terminate:nil];
@@ -153,6 +160,10 @@ static void readOwner(FRTray *tray) {
     }
     free(line);
     // EOF also fires on an owner's crash. Never leave an orphan status item.
+    // A synchronous popup holds the main queue until menu tracking ends.
+    // Cancel inside its nested run loop so the queued stop can run.
+    [tray performSelectorOnMainThread:@selector(cancelMenuOnDisconnect:) withObject:nil
+                       waitUntilDone:NO modes:@[NSEventTrackingRunLoopMode]];
     dispatch_async(dispatch_get_main_queue(), ^{ [tray stop]; });
 }
 

@@ -36,7 +36,7 @@ public sealed partial class DesktopSession : IDisposable
     private Process? prepared;
     private readonly string id;
     private readonly Dictionary<string, Process> windows = [];
-    private readonly HashSet<Process> focusing = [];
+    private readonly Dictionary<Process, (Task<bool> Launch, Task? Focus)> writes = [];
     private SingleInstance? lease;
     private volatile FrameTray? tray;
     private Action? quit;
@@ -175,19 +175,28 @@ public sealed partial class DesktopSession : IDisposable
             deferred.Clear();
         }
         RefreshFlyout();
-        // GTK reports embedding asynchronously. Never leave a silent host without a way back.
-        if (OperatingSystem.IsLinux() && tray != null && !foregroundRequested)
-            _ = CheckPanelAsync();
+        WatchPanel(TimeSpan.FromSeconds(10));
     }
 
-    private async Task CheckPanelAsync()
+    internal void WatchPanel(TimeSpan grace)
     {
-        await Task.Delay(TimeSpan.FromSeconds(10));
-        lock (windows)
+        if (tray is not { } panel) return;
+        // GTK embedding and shell restarts can be transient. Only start a
+        // timer on loss, and give each new interruption a full grace period.
+        int revision = 0;
+        panel.LostVisibility = () => _ = CheckAsync(Interlocked.Increment(ref revision));
+        if (!panel.IsVisible) panel.LostVisibility();
+
+        async Task CheckAsync(int expected)
         {
-            if (disposed || windows.Count != 0 || tray?.IsVisible == true) return;
-            DesktopLog.Write(id, DesktopEvent.TrayUnavailable);
-            quit?.Invoke();
+            await Task.Delay(grace).ConfigureAwait(false);
+            lock (windows)
+            {
+                if (disposed || quitAccepted || windows.Count != 0 || panel.IsVisible ||
+                    expected != Volatile.Read(ref revision)) return;
+                DesktopLog.Write(id, DesktopEvent.TrayUnavailable);
+                QuitIfEmpty();
+            }
         }
     }
 
@@ -224,10 +233,10 @@ public sealed partial class DesktopSession : IDisposable
             {
                 if (!existing.HasExited)
                 {
-                    if (focusing.Add(existing)) _ = Task.Run(() => Focus(existing));
+                    Focus(existing, launch);
                     return;
                 }
-                if (Finish(role, existing)) return;
+                if (Finish(role, existing, launch)) return;
             }
 
             // Claim a prepared child before invoking application code so that a
@@ -239,12 +248,20 @@ public sealed partial class DesktopSession : IDisposable
                 ObjectDisposedException.ThrowIf(disposed, this);
                 if (line.Length > 2048 || line.Any(char.IsControl)) throw new InvalidDataException();
                 child ??= StartRenderer();
-                child.StandardInput.AutoFlush = true;
-                child.StandardInput.WriteLine(line);
+                var input = child.StandardInput;
                 windows.Add(role, child);
-                DesktopLog.Write(id, DesktopEvent.RendererStarted);
-                child.Exited += (_, _) => { lock (windows) Finish(role, child); };
+                // HasExited can raise Exited synchronously. Disposing the process
+                // inside that getter resets it, making a dead child look live.
+                var channel = channels.GetValueOrDefault(child);
+                child.Exited += (_, _) => _ = Task.Run(async () =>
+                {
+                    if (channel != null) await channel.DrainAsync();
+                    lock (windows) Finish(role, child);
+                });
                 child.EnableRaisingEvents = true;
+                // A valid multibyte launch line can exceed the anonymous pipe's
+                // capacity. Never wait for a reader while holding the session lock.
+                writes.Add(child, (Task.Run(() => SendLaunch(role, child, input, line)), null));
             }
             catch (Exception)
             {
@@ -255,28 +272,66 @@ public sealed partial class DesktopSession : IDisposable
                 }
                 if (disposed) return;
                 DesktopLog.Write(id, DesktopEvent.RendererFailed);
-                if (windows.Count == 0 && tray?.IsVisible != true) quit();
+                QuitIfEmpty();
             }
         }
     }
 
-    private void Focus(Process child)
+    private bool SendLaunch(string role, Process child, StreamWriter input, string line)
     {
-        try { child.StandardInput.WriteLine("focus"); }
-        catch (Exception e) when (e is IOException or InvalidOperationException)
+        try
         {
-            DesktopLog.Write(id, DesktopEvent.ActivationFailed);
+            input.AutoFlush = true;
+            input.WriteLine(line);
         }
-        finally { lock (windows) focusing.Remove(child); }
+        catch (Exception)
+        {
+            lock (windows)
+            {
+                if (windows.GetValueOrDefault(role) != child) return false;
+                windows.Remove(role);
+                writes.Remove(child); // The write ended. Do not wait for this task to close stdin.
+                Close(child);
+                DesktopLog.Write(id, DesktopEvent.RendererFailed);
+                QuitIfEmpty();
+            }
+            return false;
+        }
+        DesktopLog.Write(id, DesktopEvent.RendererStarted);
+        return true;
     }
 
-    private bool Finish(string role, Process child)
+    private void Focus(Process child, Func<string> activate)
+    {
+        var (launch, focus) = writes[child];
+        if (focus is { IsCompleted: false }) return;
+        if (channels.TryGetValue(child, out var channel) && !channel.Activation.Request(activate)) return;
+        var input = child.StandardInput;
+        writes[child] = (launch, Task.Run(async () =>
+        {
+            if (!await launch) return;
+            try { input.WriteLine("focus"); }
+            catch (Exception e) when (e is IOException or InvalidOperationException)
+            {
+                DesktopLog.Write(id, DesktopEvent.ActivationFailed);
+            }
+        }));
+    }
+
+    private bool Finish(string role, Process child, Func<string>? activate = null)
     {
         if (windows.GetValueOrDefault(role) != child) return false;
         windows.Remove(role);
         var code = child.ExitCode;
+        var reopen = activate ?? channels.GetValueOrDefault(child)?.Activation.Reopen;
         Close(child);
         DesktopLog.Write(id, code is 0 or QuitRequested ? DesktopEvent.RendererClosed : DesktopEvent.RendererFailed);
+        if (code == 0 && reopen != null && !quitAccepted && pendingQuit is not { IsCompleted: false })
+        {
+            // Reap the old process before replacing it, even on a trayless desktop.
+            Open(role, reopen);
+            return true;
+        }
         return QuitAfterRendererExit(code);
     }
 
@@ -291,16 +346,22 @@ public sealed partial class DesktopSession : IDisposable
         // Older owners use the process exit code to recognize Command-Q.
         if (app.Provider is NativeBackend native) native.QuitExitCode = QuitRequested;
 #endif
-        QuitChannel.Attach(app);
-        _ = Task.Run(() => ReadOwner(app, main));
+        var focused = QuitChannel.Attach(app, main);
+        _ = Task.Run(() => ReadOwner(app, main, focused));
     }
 
-    private static void ReadOwner(FrameApp app, FrameWindow main)
+    private static void ReadOwner(FrameApp app, FrameWindow main, Action? focused)
     {
         try
         {
             while (Console.ReadLine() == "focus")
-                if (!app.PostRequired(() => { if (!main.IsClosed) main.Focus(); })) return;
+                if (!app.PostRequired(() =>
+                {
+                    if (main.IsClosed) return;
+                    // Focus can pump a nested close. Acknowledge dispatch first.
+                    focused?.Invoke();
+                    main.Focus();
+                })) return;
         }
         catch (IOException) { }
         app.PostRequired(app.Stop);
@@ -310,7 +371,17 @@ public sealed partial class DesktopSession : IDisposable
     {
         channels.Remove(child, out var channel);
         channel?.Dispose();
-        try { child.StandardInput.Close(); }
+        writes.Remove(child, out var pending);
+        _ = CloseInputAsync(child.StandardInput, pending.Focus ?? pending.Launch);
+    }
+
+    private static async Task CloseInputAsync(StreamWriter input, Task? pending)
+    {
+        // StreamWriter.Close flushes synchronously. Let the exit timer run even
+        // when the child stopped reading during launch or a later focus request.
+        try { if (pending != null) await pending.ConfigureAwait(false); }
+        catch (Exception error) { LifetimeErrors.Report("FRAME renderer write failed ({0}).", error); }
+        try { input.Close(); }
         catch (Exception error) when (error is IOException or InvalidOperationException) { }
     }
 
@@ -343,17 +414,19 @@ public sealed partial class DesktopSession : IDisposable
             windows.Clear();
             deferred.Clear();
         }
-        tray?.Dispose();
+        var errors = new LifetimeErrors();
+        if (tray != null) errors.Attempt(tray.Dispose);
         // Let all renderers drain concurrently, including retained tools. A stalled
         // renderer cannot multiply the grace period by the number of windows.
-        foreach (var child in remaining) SignalExit(child);
+        foreach (var child in remaining) errors.Attempt(() => SignalExit(child));
         var deadline = Environment.TickCount64 + rendererExitMilliseconds;
         foreach (var child in remaining)
-            WaitForChild(child, (int)Math.Max(0, deadline - Environment.TickCount64));
+            errors.Attempt(() => WaitForChild(child, (int)Math.Max(0, deadline - Environment.TickCount64)));
         if (lease != null)
         {
-            lease.Dispose();
+            errors.Attempt(lease.Dispose);
             DesktopLog.Write(id, DesktopEvent.Stopped);
         }
+        errors.ThrowIfAny();
     }
 }

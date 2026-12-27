@@ -140,6 +140,9 @@ async function checkPage() {
   const count = sent.length;
   await fails(api.invoke('search', payload, { signal: controller.signal }), 'cancelled');
   await fails(api.invoke('search', payload, { timeoutMs: 120001 }), 'invalid_options');
+  for (const options of [null, 10, 'slow', [], { get timeoutMs() { throw Error('bad input'); } }]) {
+    await fails(api.invoke('search', payload, options), 'invalid_options');
+  }
   await fails(api.invoke('search', 'a'.repeat(65536)), 'request_too_large');
   await fails(api.invoke('search', 1n), 'invalid_payload');
   await fails(api.invoke('search', { toJSON() {} }), 'invalid_payload');

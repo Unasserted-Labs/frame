@@ -3,6 +3,38 @@ namespace Frame.Tests;
 public class MacTrayTests
 {
     [Fact]
+    public void FailedRefreshRevokesPreviousActionsAndLaterActivationsStillWork()
+    {
+        int snapshots = 0, clicks = 0;
+        var item = new TrayMenuItem("Open", () => clicks++);
+        using var tray = new MacTray("Test", [item with
+        {
+            Flyout = () => ++snapshots == 2 ? throw new InvalidOperationException() : new("Ready", "", item)
+        }], "T");
+        tray.Receive(["activate", "10", "0", "30", "24"]);
+        tray.Receive(["refresh", "1"]);
+        tray.Receive(["action", "1", "0"]);
+        Assert.Equal(0, clicks);
+        tray.Receive(["activate", "10", "0", "30", "24"]);
+        tray.Receive(["action", "2", "0"]);
+        Assert.Equal(1, clicks);
+    }
+
+    [Fact]
+    public void DisposingFromCheckStateSkipsSubsequentCallbacks()
+    {
+        int checks = 0;
+        MacTray? owner = null;
+        var item = new TrayMenuItem("Open", () => { });
+        using var tray = owner = new MacTray("Test", [
+            item with { IsChecked = () => { owner!.Dispose(); return true; } },
+            item with { IsChecked = () => ++checks > 0 }
+        ], "T");
+        tray.Receive(["menu"]);
+        Assert.Equal(0, checks);
+    }
+
+    [Fact]
     public void ActionsBelongToOneSnapshotAndRunAtMostOnce()
     {
         int old = 0, updated = 0, fallback = 0;

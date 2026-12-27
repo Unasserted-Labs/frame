@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 
 namespace Frame;
 
@@ -40,8 +39,13 @@ public sealed partial class FrameWindow
     /// </summary>
     public event EventHandler<WindowClosingEventArgs>? Closing;
 
-    internal bool AllowsClose(WindowCloseReason reason) =>
-        Closing is not { } handlers || FrameApp.Approve(this, handlers, new WindowClosingEventArgs(reason));
+    internal bool AllowsClose(WindowCloseReason reason)
+    {
+        if (Closing is not { } handlers) return true;
+        var started = navigation;
+        return FrameApp.Approve(this, handlers, new WindowClosingEventArgs(reason)) &&
+            started == navigation && !IsClosed;
+    }
 }
 
 public sealed partial class FrameApp
@@ -77,6 +81,8 @@ public sealed partial class FrameApp
 
     internal Action? SessionQuit { get; set; }
     internal long QuitRevision { get; private set; }
+    // A committed replacement invalidates consent even between renderer voting rounds.
+    internal void DocumentChanged() => ++QuitRevision;
 
     /// <summary>Read on the dispatcher before admitting an application edit.</summary>
     public SessionQuitState QuitState { get; private set; }
@@ -144,7 +150,7 @@ public sealed partial class FrameApp
             catch (Exception error)
             {
                 // Fail closed during preparation, but always notify the remaining listeners on abort.
-                Trace.TraceError("FRAME quit state handler threw {0}.", error.GetType().Name);
+                LifetimeErrors.Report("FRAME quit state handler threw {0}.", error);
                 ok = false;
             }
         }
@@ -193,7 +199,7 @@ public sealed partial class FrameApp
             catch (Exception error)
             {
                 // A broken confirmation must not destroy unsaved work or escape the native callback.
-                Trace.TraceError("FRAME cancelled a close request after a handler threw {0}.", error.GetType().Name);
+                LifetimeErrors.Report("FRAME cancelled a close request after a handler threw {0}.", error);
                 return false;
             }
             if (args.Cancel) return false;

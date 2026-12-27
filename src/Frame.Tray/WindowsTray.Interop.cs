@@ -33,11 +33,12 @@ internal sealed partial class WindowsTray
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern nint CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
     [DllImport("user32")] static extern nint SetWindowLongPtrW(nint h, int index, WindowProc proc);
     [DllImport("user32")] static extern nint CallWindowProcW(nint proc, nint h, uint msg, nint w, nint l);
-    [DllImport("user32")] static extern int GetMessageW(out Msg msg, nint h, uint min, uint max);
+    [DllImport("user32", SetLastError = true)] static extern int GetMessageW(out Msg msg, nint h, uint min, uint max);
     [DllImport("user32")] static extern nint DispatchMessageW(ref Msg msg);
     [DllImport("user32")] static extern bool TranslateMessage(in Msg msg);
     [DllImport("user32")] static extern nint SetThreadDpiAwarenessContext(nint context);
     [DllImport("user32")] static extern bool PostMessageW(nint h, uint msg, nint w, nint l);
+    [DllImport("user32")] static extern bool SendNotifyMessageW(nint h, uint msg, nint w, nint l);
     [DllImport("user32")] static extern void PostQuitMessage(int exitCode);
     [DllImport("user32")] static extern nint CreatePopupMenu();
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool AppendMenuW(nint menu, uint flags, nuint id, string label);
@@ -46,6 +47,7 @@ internal sealed partial class WindowsTray
     [DllImport("user32")] static extern bool SetForegroundWindow(nint window);
     [DllImport("user32")] static extern int TrackPopupMenu(nint menu, uint flags, int x, int y, int reserved, nint window, nint rect);
     [DllImport("user32")] static extern bool DestroyMenu(nint menu);
+    [DllImport("user32")] static extern bool EndMenu();
     [DllImport("user32")] static extern bool DestroyWindow(nint window);
     [DllImport("user32")] static extern bool DestroyIcon(nint image);
     [DllImport("user32")] static extern nint LoadIconW(nint module, nint name);

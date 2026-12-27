@@ -1,4 +1,8 @@
+using System.Diagnostics;
+using System.IO.Pipes;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 
 namespace Frame.Tests;
@@ -14,6 +18,140 @@ public class SessionQuitTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "quit")]
     private static extern ref Action? StopCallback(DesktopSession session);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "prepared")]
+    private static extern ref Process? Prepared(DesktopSession session);
+
+    [DllImport("libc", EntryPoint = "fcntl")]
+    private static extern int GetPipeCapacity(int fd, int command);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LongLaunchPrecedesFocusAndCannotBlockDisposal(bool stalled)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var session = new DesktopSession("Frame.Tests", background: false)
+        {
+            RendererExitTimeout = TimeSpan.FromMilliseconds(200)
+        };
+        StopCallback(session) = () => { };
+        session.Ready();
+        // Stand in for a prepared renderer with either an echo or a stalled reader.
+        var start = stalled ? new ProcessStartInfo("/bin/sleep", "15") : new ProcessStartInfo("/bin/cat");
+        start.RedirectStandardInput = start.RedirectStandardOutput = true;
+        start.StandardInputEncoding = start.StandardOutputEncoding = new UTF8Encoding(false);
+        var child = Process.Start(start)!;
+        Prepared(session) = child;
+        if (stalled)
+        {
+            // Leave just 4 KiB free for a valid 6 KiB launch line on any Linux page size.
+            const int F_GETPIPE_SZ = 1032;
+            var pipe = Assert.IsAssignableFrom<PipeStream>(child.StandardInput.BaseStream);
+            int capacity = GetPipeCapacity((int)pipe.SafePipeHandle.DangerousGetHandle(), F_GETPIPE_SZ);
+            Assert.True(capacity >= 4096);
+            pipe.Write(new byte[capacity - 4096]);
+        }
+        var line = new string('臨', 2048);
+        var run = Task.Run(async () =>
+        {
+            session.Open("main", () => line);
+            session.Open("main", () => throw new InvalidOperationException("Duplicate renderer."));
+            if (!stalled)
+            {
+                Assert.Equal(line, await child.StandardOutput.ReadLineAsync());
+                Assert.Equal("focus", await child.StandardOutput.ReadLineAsync());
+            }
+            session.Dispose();
+        });
+        try { await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException)
+        {
+            child.Kill(); // Unblock a regressed writer before unwinding the test.
+            throw;
+        }
+    }
+
+    [Fact]
+    public void ClosingAfterDeliveredFocusDoesNotReopen()
+    {
+        var activation = new RendererActivation();
+        Assert.True(activation.Request(() => "handled"));
+        activation.Focused();
+        activation.Closed();
+        Assert.Null(activation.Reopen);
+    }
+
+    [Fact]
+    public void OnlyUnacknowledgedFocusCanReopenAClosedWindow()
+    {
+        var activation = new RendererActivation();
+        Assert.True(activation.Request(() => "handled"));
+        Assert.True(activation.Request(() => "during shutdown"));
+        activation.Focused(); // A late acknowledgment belongs to the first request.
+        Assert.Null(activation.Reopen); // Without a close signal, keep using stdin.
+        activation.Closed();
+        Assert.Equal("during shutdown", activation.Reopen!());
+        Assert.False(activation.Request(() => "latest"));
+        Assert.Equal("latest", activation.Reopen!());
+    }
+
+    [Fact]
+    public async Task FailedStopReleasesSessionAndPreservesTheFailure()
+    {
+        using var session = new DesktopSession("Frame.Tests", background: false);
+        var failure = new InvalidOperationException("stop failed");
+        int stops = 0;
+        StopCallback(session) = () => { Interlocked.Increment(ref stops); throw failure; };
+
+        var decision = session.RequestQuitAsync();
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => decision));
+        Assert.Throws<ObjectDisposedException>(session.Ready);
+        Assert.False(await session.RequestQuitAsync());
+        Assert.Equal(1, stops);
+    }
+
+    private sealed class StopFailure() : Exception("private stop detail") { }
+
+    private sealed class QuitTrace : TraceListener
+    {
+        public readonly TaskCompletionSource<string> Failure = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override void Write(string? message) { }
+        public override void WriteLine(string? message)
+        {
+            if (message?.Contains(nameof(StopFailure)) == true) Failure.TrySetResult(message);
+        }
+    }
+
+    [Fact]
+    public async Task RendererQuitReportsFailedStopWithoutExposingItsMessage()
+    {
+        using var session = new DesktopSession("Frame.Tests", background: false);
+        StopCallback(session) = () => throw new StopFailure();
+        using var trace = new QuitTrace();
+        Trace.Listeners.Add(trace);
+        try
+        {
+            Assert.True(session.QuitAfterRendererExit(DesktopSession.QuitRequested));
+            var message = await trace.Failure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.DoesNotContain("private stop detail", message);
+            Assert.Throws<ObjectDisposedException>(session.Ready);
+        }
+        finally { Trace.Listeners.Remove(trace); }
+    }
+
+    [Fact]
+    public async Task TraylessLaunchFailureAndQuitShareOneStop()
+    {
+        using var session = new DesktopSession("Frame.Tests", background: false);
+        int stops = 0;
+        StopCallback(session) = () => Interlocked.Increment(ref stops);
+        session.Open("main", () => throw new InvalidOperationException());
+        session.Open("tool", () => throw new InvalidOperationException());
+        session.Ready();
+        Assert.True(await session.RequestQuitAsync());
+        Assert.Equal(1, stops);
+    }
 
     [Fact]
     public async Task LastRendererExitDuringVoteStillStopsTraylessOwner()

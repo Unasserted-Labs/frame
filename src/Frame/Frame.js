@@ -168,8 +168,16 @@
     get ready() { return Boolean(token); },
     on,
     call(command) { return send(1, command, undefined, 120000); },
-    invoke(command, payload, { timeoutMs = 30000, signal } = {}) {
-      return send(2, command, payload, timeoutMs, signal);
+    invoke(command, payload, options = {}) {
+      // Validate the options before allocating a request ID or touching the transport.
+      try {
+        if (options === null || typeof options !== 'object' || Array.isArray(options))
+          return Promise.reject(error('invalid_options'));
+        const { timeoutMs = 30000, signal } = options;
+        return send(2, command, payload, timeoutMs, signal);
+      } catch {
+        return Promise.reject(error('invalid_options'));
+      }
     }
   });
   addEventListener('hashchange', event => {

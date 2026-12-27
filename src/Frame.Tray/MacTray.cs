@@ -16,11 +16,11 @@ internal sealed class MacTray(string title, TrayMenuItem[] items, string label) 
     });
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Process? process;
-    private volatile bool visible, canNotify;
+    private volatile bool canNotify;
     private TrayFlyout? current;
     private long revision;
 
-    public override bool IsVisible => !Disposed && visible;
+    public override bool IsVisible => !Disposed && Visible;
 
     private protected override void Start()
     {
@@ -63,15 +63,10 @@ internal sealed class MacTray(string title, TrayMenuItem[] items, string label) 
     {
         try
         {
-            while (await output.ReadLineAsync().ConfigureAwait(false) is { } line && !Disposed)
+            using (output)
             {
-                try { Receive(line.Split(' ')); }
-                catch (Exception ex)
-                {
-                    current = null;
-                    commands.Writer.TryWrite(["dismiss"]);
-                    Trace.TraceError("Status item callback failed ({0}).", ex.GetType().Name);
-                }
+                while (!Disposed && await output.ReadLineAsync().ConfigureAwait(false) is { } line)
+                    Receive(line.Split(' '));
             }
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
@@ -80,7 +75,7 @@ internal sealed class MacTray(string title, TrayMenuItem[] items, string label) 
         }
         finally
         {
-            visible = false;
+            Visible = false;
             commands.Writer.TryComplete();
             ready.TrySetException(new PlatformNotSupportedException("The macOS status item stopped before registration."));
         }
@@ -90,15 +85,26 @@ internal sealed class MacTray(string title, TrayMenuItem[] items, string label) 
     internal void Receive(string[] fields)
     {
         if (Disposed) return;
+        try { Dispatch(fields); }
+        catch (Exception ex)
+        {
+            current = null;
+            commands.Writer.TryWrite(["dismiss"]);
+            ReportFailure("Status item callback failed", ex);
+        }
+    }
+
+    private void Dispatch(string[] fields)
+    {
         switch (fields)
         {
             case ["ready", var supported]:
                 canNotify = supported == "1";
-                visible = true;
+                Visible = true;
                 ready.TrySetResult();
                 break;
             case ["menu"]:
-                commands.Writer.TryWrite(["menu", string.Concat(Items.Select(CheckState))]);
+                commands.Writer.TryWrite(["menu", string.Concat(Items.Select(item => Checked(item) ? '1' : '0'))]);
                 break;
             case ["invoke", var index] when int.TryParse(index, out var selected):
                 Invoke(selected);
@@ -134,7 +140,7 @@ internal sealed class MacTray(string title, TrayMenuItem[] items, string label) 
     private bool Present(bool refresh)
     {
         var next = Items[0].Flyout?.Invoke()?.Snapshot();
-        if (next == null) { current = null; return false; }
+        if (next == null || Disposed) { current = null; return false; }
         var id = (revision + 1).ToString(CultureInfo.InvariantCulture);
         if (!commands.Writer.TryWrite([refresh ? "update" : "show", id, next.Heading, next.Detail,
             .. next.Actions.Select(item => item.Label)]))
@@ -145,12 +151,6 @@ internal sealed class MacTray(string title, TrayMenuItem[] items, string label) 
         revision++;
         current = next;
         return true;
-    }
-
-    private static char CheckState(TrayMenuItem item)
-    {
-        try { return item.IsChecked?.Invoke() == true ? '1' : '0'; }
-        catch { return '0'; }
     }
 
     private protected override void RequestRefresh()

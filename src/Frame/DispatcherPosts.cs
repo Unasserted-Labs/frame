@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Frame;
 
 // Native window callbacks and managed lifetime work share the same ordering.
@@ -51,7 +49,7 @@ internal sealed class DispatcherPosts(IDesktopBackend backend)
             if (delay == 250 && !reported)
             {
                 reported = true;
-                Trace.TraceWarning("FRAME dispatcher is rejecting work. Retrying until recovery or shutdown.");
+                LifetimeErrors.Warn("FRAME dispatcher is rejecting work. Retrying until recovery or shutdown.");
             }
             delay = Math.Min(delay * 2, 250);
         }

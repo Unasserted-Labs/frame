@@ -1,5 +1,6 @@
 // AppKit and WKWebView, built with ARC. Only the wake token crosses threads.
 #import <AppKit/AppKit.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <WebKit/WebKit.h>
 #import <dispatch/dispatch.h>
 #include <stdatomic.h>
@@ -377,26 +378,43 @@ int frame_run(void *ctx, frame_callback fn, const char *app_name, int notificati
 int frame_wake(void) {
     uint64_t token = running;
     if (!token) return 0;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (running == token) emit(0, FRAME_DISPATCH, nil, nil);
+    // A picker opened by STARTED or DISPATCH can hold the serial main queue
+    // until it returns. The main run loop also services common modes in runModal.
+    CFRunLoopRef main = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
+        @autoreleasepool {
+            if (running == token) emit(0, FRAME_DISPATCH, nil, nil);
+        }
     });
+    CFRunLoopWakeUp(main);
     return 1;
 }
 
-void frame_stop(void) {
-    if (!NSThread.isMainThread || !running) return;
-    uint64_t token = running;
-    running = 0;
+static void stopApplication(void) {
+    uint64_t token = generation;
     // Always unwind the current callback first, including FRAME_STARTED.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (generation != token || !callback) return;
-        if (picker) [picker cancel:nil];
         [NSApp stop:nil];
         // stop: takes effect only after an actual event has been dispatched.
         NSEvent *event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
             modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
         [NSApp postEvent:event atStart:YES];
     });
+}
+
+void frame_stop(void) {
+    if (!NSThread.isMainThread || !running) return;
+    running = 0;
+    if (!pickerOwner) { stopApplication(); return; }
+    // Calling stop: inside runModal stops only the panel. Cancel it in its
+    // own mode and let choosePath schedule the application stop on return.
+    uint64_t token = generation;
+    CFRunLoopRef main = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(main, (__bridge CFStringRef)NSModalPanelRunLoopMode, ^{
+        if (generation == token && callback) [picker cancel:nil];
+    });
+    CFRunLoopWakeUp(main);
 }
 
 static FRSurface *createSurface(uint64_t key, NSString *title, int width, int height, BOOL borderless, BOOL flyout) {
@@ -562,10 +580,11 @@ int frame_command_window(uint64_t key, int command, int a, int b, const char *da
 typedef NS_ENUM(NSInteger, FRPickMode) { FRPickFile, FRPickFolder, FRPickSave };
 
 static char *choosePath(uint64_t key, FRPickMode mode, const char *suggestedName) {
-    if (!NSThread.isMainThread || !running || picker) return NULL;
+    if (!NSThread.isMainThread || !running || pickerOwner) return NULL;
     @try {
         FRSurface *owner = windows[@(key)];
         if (!owner.window) return NULL;
+        pickerOwner = key;
         if (mode == FRPickSave) {
             picker = NSSavePanel.savePanel;
             picker.canCreateDirectories = YES;
@@ -577,12 +596,17 @@ static char *choosePath(uint64_t key, FRPickMode mode, const char *suggestedName
             open.allowsMultipleSelection = NO;
             picker = open;
         }
-        pickerOwner = key;
+        // Creating the panel can itself pump a close or lifetime stop.
+        if (!running || windows[@(key)] != owner) return NULL;
         if ([picker runModal] != NSModalResponseOK || !running || windows[@(key)] != owner) return NULL;
         const char *path = picker.URL.path.UTF8String;
         return path ? strdup(path) : NULL;
     } @catch (NSException *error) { return NULL; }
-    @finally { pickerOwner = 0; picker = nil; }
+    @finally {
+        pickerOwner = 0;
+        picker = nil;
+        if (!running) stopApplication();
+    }
 }
 
 char *frame_choose(uint64_t key, int folder) {

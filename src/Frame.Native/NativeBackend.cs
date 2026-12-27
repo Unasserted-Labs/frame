@@ -147,7 +147,9 @@ internal sealed class NativeBackend : IDesktopBackend, IDispatcherOwner
             case HostEvent.Closed:
                 if (windows.Remove(id, out var closed))
                 {
-                    closed.Destroyed();
+                    // The native window is already gone. Report its cleanup errors
+                    // when Run returns without forcing unrelated windows to exit.
+                    errors.Attempt(closed.Destroyed);
                     if (!background && windows.Count == 0) Stop();
                 }
                 break;

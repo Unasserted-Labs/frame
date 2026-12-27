@@ -54,6 +54,44 @@ public class Services
     }
 
     [Theory]
+    [InlineData("reload", false)]
+    [InlineData("reload", true)]
+    [InlineData("veto", false)]
+    [InlineData("veto", true)]
+    [InlineData("closed", false)]
+    [InlineData("shutdown", true)]
+    [InlineData("failure", true)]
+    public void PickerResultRequiresTheOriginalLiveDocument(string transition, bool save)
+    {
+        var backend = new Backend();
+        backend.Features |= Features.Dialogs | Features.SaveFile;
+        new FrameApp(backend).Run(ui =>
+        {
+            var page = new Uri("http://127.0.0.1:8080/");
+            var window = ui.Open("main", new("Export", page));
+            var view = Assert.Single(backend.Windows);
+            view.Load(page);
+            window.Failed += _ => { };
+            string Pick()
+            {
+                switch (transition)
+                {
+                    case "reload": Assert.True(view.Navigate(page)); view.Load(page); break;
+                    case "veto": Assert.False(view.Navigate(new Uri(page, "/denied"))); break;
+                    case "closed": view.Close(); break;
+                    case "shutdown": ui.Exit(); break;
+                    case "failure": view.Fail(new(WindowFailureKind.RendererExited)); break;
+                }
+                return "selected";
+            }
+            view.OnSaveFile = _ => Pick();
+            view.OnChoose = _ => Pick();
+            var path = save ? window.ChooseSaveFile() : window.Choose(Picker.Folder);
+            Assert.Equal(transition == "veto" ? "selected" : null, path);
+        });
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("..")]
     [InlineData("note.")]

@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
-    <None Update="index.html;frame.js;app.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="index.html;frame.js;app.js" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
   </ItemGroup>
 </Project>

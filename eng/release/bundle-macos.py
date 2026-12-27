@@ -45,7 +45,8 @@ def stage_publish(source, contents, executable):
         if item.is_file() and (item.name in (executable, "createdump", "frame_tray") or item.suffix == ".dylib"):
             item.rename(native)
             item.symlink_to(Path("../MacOS") / item.name)
-            if item.name == "frame_tray":
+            # ZIP distributions can lose executable mode bits.
+            if item.name in (executable, "createdump", "frame_tray"):
                 native.chmod(0o755)
         else:
             native.symlink_to(Path("../Resources") / item.name, target_is_directory=item.is_dir())

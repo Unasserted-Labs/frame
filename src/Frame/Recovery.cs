@@ -39,6 +39,7 @@ public sealed partial class FrameWindow
 
     internal void Start()
     {
+        configurationComplete = true;
         if (options.Panel == null)
         {
             long expected = ++attempt;
@@ -77,6 +78,7 @@ public sealed partial class FrameWindow
         if (IsClosed || LastFailure != null) return;
         StopDeadline();
         LastFailure = failure;
+        app.DocumentChanged();
         ++navigation;
         committed = false;
         pending = document = null;
@@ -115,11 +117,17 @@ public sealed partial class FrameWindow
         Unsubscribe();
         native = replacement;
         LastFailure = null;
-        Subscribe();
+        ++navigation;
+        app.DocumentChanged();
+        // A backend can signal Closed while unwinding a failed Show. The old
+        // view still owns this window and its bindings until Show succeeds.
+        bool closed = false;
+        void ClosedDuringShow() => closed = true;
+        Subscribe(ClosedDuringShow);
         try { Start(); }
         catch
         {
-            if (!IsClosed)
+            if (!IsClosed && ReferenceEquals(native, replacement))
             {
                 StopDeadline();
                 Unsubscribe();
@@ -131,7 +139,14 @@ public sealed partial class FrameWindow
             else previous.Close();
             throw;
         }
-        if (deferred) CancelExpiry();
-        previous.Close();
+        finally { replacement.Closed -= ClosedDuringShow; }
+        try
+        {
+            if (IsClosed || !ReferenceEquals(native, replacement)) return;
+            if (closed) { Detach(); return; }
+            replacement.Closed += Detach;
+            if (deferred) CancelExpiry();
+        }
+        finally { previous.Close(); }
     }
 }

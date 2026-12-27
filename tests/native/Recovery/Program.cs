@@ -8,6 +8,9 @@ if (args.Contains("--shutdown"))
 if (args.Contains("--shutdown-errors"))
     return ShutdownProbe.CheckFailures();
 
+if (args.Contains("--sibling-close"))
+    return ShutdownProbe.CheckSibling();
+
 if (args.Contains("--session") || args.Contains("--window"))
     return SessionProbe.Run(args);
 

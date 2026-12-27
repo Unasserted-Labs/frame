@@ -105,6 +105,20 @@ public class Hosting
     }
 
     [Fact]
+    public void QuitVetoCannotStrandTheDispatcherAfterFailedParallelStartup()
+    {
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        builder.Services.AddHostedService<BrokenService>();
+        var app = new FrameApp(new Dispatcher());
+        int requests = 0;
+        app.Quitting += (_, e) => { requests++; e.Cancel = true; };
+        var error = Assert.Throws<ApplicationException>(() =>
+            builder.Build().RunDesktopParallel(app, _ => Assert.Fail("Opened before startup")));
+        Assert.Equal("Service failed", error.Message);
+        Assert.Equal(0, requests);
+    }
+
+    [Fact]
     public void FailedParallelStartupUnwindsWithoutOpening()
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();

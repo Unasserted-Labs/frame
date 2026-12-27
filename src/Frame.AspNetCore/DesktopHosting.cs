@@ -70,7 +70,8 @@ public static class DesktopHosting
     {
         _ = startup.ContinueWith(start => ui.PostRequired(() =>
         {
-            if (!start.IsCompletedSuccessfully || stop.IsCancellationRequested) ui.Exit();
+            // No working host exists to continue running if a quit handler vetoes.
+            if (!start.IsCompletedSuccessfully || stop.IsCancellationRequested) ui.Stop();
             else open(ui);
         }), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }

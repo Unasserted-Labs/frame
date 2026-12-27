@@ -39,7 +39,7 @@ ui.Post(() =>
 | `Close()` | `Closing` with `Close`, independent of retention policy. The last foreground window also checks `FrameApp.Quitting`. A background loop remains alive. |
 | `Exit()` or native application quit, including Command-Q | `Quitting` first, then `Closing` with `Quit` on each live window, including retained views. The first veto stops the request before any view is torn down. |
 
-FRAME ignores nested close and quit requests during a decision. If a handler throws, FRAME cancels the request and records the exception type through .NET tracing. Use `Closed` for cleanup after destruction.
+FRAME ignores nested close and quit requests during a decision. If a handler throws, FRAME cancels the request and records the exception type through .NET tracing. Use `Closed` for cleanup after destruction. FRAME calls each subscriber even if an earlier one throws. The native backend keeps other windows running and surfaces cleanup errors from `Run` when the loop ends.
 
 If a modal callback admits an edit during quit confirmation, call `ui.InvalidateQuit()` on the dispatcher before applying the edit. Both application quit and closing the last foreground window recheck that consent before proceeding. Use `request.Cancel` to veto an ordinary close or dismissal.
 
@@ -89,7 +89,13 @@ On the next start, check the same journal for pending work. A forced termination
 
 Use `DesktopSession` when the tray belongs to a separate owner process. Start it with a nonblocking stop callback. In each renderer, read the private launch line, open the window, then call `DesktopSession.WatchOwner(ui, window)` once on the dispatcher. Keep the owner and its renderers on the same version.
 
-The built-in tray Quit command, Command-Q in a watched renderer, and `ui.Exit()` in that renderer all request a session quit. Use `window.Close()` to close only one window. A custom owner command can await `session.RequestQuitAsync()`. A true result means the owner invoked its stop callback. The owner should then dispose the session as part of shutdown.
+If the system loses the tray icon, FRAME allows ten seconds for it to return. A session that still has no icon and no renderer then requests an orderly quit. A live renderer keeps its normal close checks.
+
+An `Open` request during normal renderer cleanup can outlive its dispatcher. FRAME keeps one pending launch factory per role until the watched window acknowledges focus. If the window has closed, the owner can reopen it once the old process exits successfully. Keep launch factories valid for deferred use. Committing a session quit or disposing the owner prevents a restart.
+
+The built-in tray Quit command, Command-Q in a watched renderer, and `ui.Exit()` in that renderer all request a session quit. Use `window.Close()` to close only one window. A custom owner command can await `session.RequestQuitAsync()`. A true result means the owner's stop callback returned successfully. The owner should then dispose the session as part of shutdown.
+
+If the stop callback throws after commitment, FRAME disposes the session so the renderers can finish shutdown. It never retries the callback. Awaiting `RequestQuitAsync()` surfaces the error, including any additional cleanup failures. For built-in quit requests, FRAME reports the exception type through .NET tracing. The owner is still responsible for stopping its own services.
 
 Each renderer runs its normal `Quitting` and `Closing` checks once. The owner then asks each renderer to prepare for shutdown. Both steps share a five-second deadline. A missing watcher, timeout, veto or change of participants cancels the request.
 
@@ -97,7 +103,7 @@ Use `ui.QuitState` on the dispatcher to coordinate application edits. FRAME rais
 
 | State | What the application should do |
 | --- | --- |
-| `Running` | Accept edits. Call `ui.InvalidateQuit()` immediately before changing state so an earlier approval cannot stand. Opening a new window invalidates it automatically. |
+| `Running` | Accept edits. Call `ui.InvalidateQuit()` immediately before changing state so an earlier approval cannot stand. Opening a new window, committing a replacement document, reporting a failure or replacing a failed view invalidates it automatically. |
 | `Prepared` | Pause edits before returning from the notification. If pausing is unsafe, call `ui.InvalidateQuit()` inside this notification to veto. An exception from a preparation handler also vetoes. |
 | `Committed` | Keep edits paused until shutdown. The owner accepted the quit. |
 

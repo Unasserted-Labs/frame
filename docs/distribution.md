@@ -21,7 +21,7 @@ Install the .NET 10 SDK and the runtime dependencies for the target platform lis
 From that workspace, install the template package and create an app.
 
 ```sh
-dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.17.nupkg
+dotnet new install ./feed/UnassertedLabs.Frame.Templates.0.1.0-dev.18.nupkg
 dotnet new frame-react -n MyApp
 cd MyApp
 dotnet run
@@ -29,9 +29,11 @@ dotnet run
 
 The first React build runs `npm ci` from the included lockfile and builds the UI with Vite. The .NET process serves the compiled files on an ephemeral loopback port. It exposes a folder picker to that window. Node is only a build dependency. Use `dotnet new frame-html -n MyApp` for local files without a server or npm. The HTML template includes the matching bridge script. Refresh it from the matching FRAME release when upgrading `FrameVersion.props`.
 
+For an existing `frame-html` project, refresh `frame.js` from the matching build. In the generated project file set both `CopyToOutputDirectory` and `CopyToPublishDirectory` to `Always` for `index.html;frame.js;app.js`. This prevents restored files with older timestamps from leaving stale scripts in a reused output directory.
+
 ## Publish from a single feed
 
-Run each command from the application directory. The SDK selects the matching native host. Use separate output directories.
+Run each command from the application directory. Use the universal feed for cross-publishing and separate output directories. A publish can succeed even when the selected feed has no native host for the target. Check for `frame_host.dll` on Windows, `libframe_host.dylib` on macOS or `libframe_host.so` on Linux before packaging.
 
 ```sh
 dotnet publish -c Release -r win-x64 --self-contained true -o ../publish/windows
@@ -44,7 +46,7 @@ These are publish directories. Test the final installer or signed application bu
 
 ## Build and verify the feed
 
-For local work in the FRAME repository, run `python eng/pack.py` on the host system. The default destination is `artifacts/feed`. Local packages and their template pins carry a runtime suffix such as `0.1.0-dev.17-win-x64`. They cannot collide with the combined package of the same base version in NuGet's cache. Set `FrameVersion` accordingly in consumers with an explicit version property. The probe version is reserved for tests. Use a fresh cache or bump the package version after changing the source and rebuilding a feed.
+For local work in the FRAME repository, run `python eng/pack.py` on the host system. The default destination is `artifacts/feed`. Local packages and their template pins carry a runtime suffix such as `0.1.0-dev.18-win-x64`. They cannot collide with the combined package of the same base version in NuGet's cache. Set `FrameVersion` accordingly in consumers with an explicit version property. The probe version is reserved for tests. Use a fresh cache or bump the package version after changing the source and rebuilding a feed.
 
 For a combined build, unpack each CI development feed from the same Git revision into separate directories below `artifacts/platforms`. In a checkout of that revision with Linux build dependencies, run the following commands.
 

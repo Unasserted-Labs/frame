@@ -108,6 +108,7 @@ public sealed partial class FrameWindow
 
     private void Loading(Uri target)
     {
+        app.DocumentChanged();
         navigation++;
         CancelRequests();
         // The old document has gone, even if the replacement fails to finish.

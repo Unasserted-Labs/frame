@@ -4,6 +4,39 @@ using Frame;
 
 internal static class ShutdownProbe
 {
+    internal static int CheckSibling()
+    {
+        var cleanup = new IOException("Panel cleanup");
+        bool vetoed = false, saved = false;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var app = FrameDesktop.Create("FrameCloseFailure");
+        try
+        {
+            app.Run(ui =>
+            {
+                var options = WindowOptions.ForPanel("Notes", new("Draft", "OK", () => { }));
+                var draft = ui.Open("draft", options);
+                draft.Closing += (_, e) => e.Cancel = !saved;
+                var tool = ui.Open("tool", options);
+                tool.Closed += () => throw cleanup;
+                tool.Closed += () => ui.Post(() =>
+                {
+                    ui.Exit();
+                    vetoed = !draft.IsClosed && ui.WindowCount == 1;
+                    saved = true;
+                    draft.Close();
+                });
+                ui.Post(tool.Close);
+            }, deadline.Token);
+        }
+        catch (IOException error) when (ReferenceEquals(error, cleanup))
+        {
+            Console.WriteLine($"Sibling vetoed quit after cleanup failure: {vetoed}, saved: {saved}");
+            return vetoed && saved && !deadline.IsCancellationRequested ? 0 : 1;
+        }
+        return 1;
+    }
+
     // Native callbacks can destroy both windows before managed teardown gets control.
     internal static int CheckFailures()
     {

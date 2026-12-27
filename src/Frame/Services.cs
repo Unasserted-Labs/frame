@@ -28,7 +28,10 @@ public sealed partial class FrameWindow
     public string? Choose(Picker picker)
     {
         if (!app.Features.HasFlag(Features.Dialogs)) throw new NotSupportedException();
-        return Handle.Choose(picker);
+        var owner = Handle;
+        var started = navigation;
+        var path = owner.Choose(picker);
+        return PickerResult(owner, started, path);
     }
 
     /// <summary>
@@ -45,9 +48,15 @@ public sealed partial class FrameWindow
 
         // A modal picker pumps the dispatcher. Its owner may close or be replaced during retry.
         var owner = Handle;
+        var started = navigation;
         var path = owner.ChooseSaveFile(suggestedName);
-        return IsClosed || !ReferenceEquals(native, owner) ? null : path;
+        return PickerResult(owner, started, path);
     }
+
+    // The original window can survive while its document or application lifetime changes.
+    private string? PickerResult(INativeWindow owner, long started, string? path) =>
+        !IsClosed && ReferenceEquals(native, owner) && started == navigation &&
+        !app.IsStopping && app.QuitState == SessionQuitState.Running ? path : null;
 
     /// <summary>Set page zoom. Values are clamped to 50–200 percent.</summary>
     public void SetZoom(int percent) => Handle.SetZoom(Math.Clamp(percent, 50, 200));

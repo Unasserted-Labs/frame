@@ -137,3 +137,35 @@ public sealed class ShutdownTests
         Assert.Throws<ArgumentOutOfRangeException>(() => session.RendererExitTimeout = TimeSpan.Zero);
     }
 }
+
+// Trace listeners are process-wide. Run these checks apart from other trace tests.
+[Collection("Tray messages")]
+public class LifetimeDiagnosticsTests
+{
+    private sealed class BrokenListener : System.Diagnostics.TraceListener
+    {
+        public override void Write(string? message) => throw new IOException("Trace sink unavailable");
+        public override void WriteLine(string? message) => Write(message);
+    }
+
+    [Fact]
+    public void ThrowingTraceSinkCannotTurnARefusedCloseIntoAnExit()
+    {
+        using var listener = new BrokenListener();
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        try
+        {
+            var backend = new Backend();
+            new FrameApp(backend).Run(ui =>
+            {
+                var window = ui.Open("log", new("Log", new("http://127.0.0.1:5000/")));
+                window.Closing += (_, _) => throw new ArgumentException();
+                window.Close();
+                ui.Exit();
+                Assert.False(window.IsClosed);
+                Assert.Equal(0, backend.Stops);
+            });
+        }
+        finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
+    }
+}

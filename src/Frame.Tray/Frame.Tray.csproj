@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Frame.Tests" />
+    <InternalsVisibleTo Include="Frame.Desktop" />
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) or '$(FrameRuntimeAssetsPath)' != ''">
     <None Include="$(MacTrayDir)/frame_tray" Link="frame_tray" CopyToOutputDirectory="PreserveNewest"

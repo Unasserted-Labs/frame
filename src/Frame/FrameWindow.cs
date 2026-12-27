@@ -5,6 +5,7 @@ public sealed partial class FrameWindow
 {
     private readonly FrameApp app;
     private INativeWindow native;
+    private bool configurationComplete;
     private readonly Action remove;
     private readonly WindowOptions options;
     internal WindowOptions Options => options;
@@ -27,10 +28,10 @@ public sealed partial class FrameWindow
         Subscribe();
     }
 
-    private void Subscribe()
+    private void Subscribe(Action? onClosed = null)
     {
         native.Failed += OnFailure;
-        native.Closed += Detach;
+        native.Closed += onClosed ?? Detach;
         native.CloseRequested += RequestClose;
         native.Navigating += Navigate;
         native.NavigationCancelled += OnNavigationCancelled;
@@ -64,7 +65,12 @@ public sealed partial class FrameWindow
         CancelRequests();
         commands.Clear();
         remove();
-        Closed?.Invoke();
+        if (Closed is not { } handlers) return;
+        if (handlers.HasSingleTarget) { handlers(); return; }
+        var errors = new LifetimeErrors();
+        foreach (var handler in Delegate.EnumerateInvocationList(handlers))
+            errors.Attempt(handler);
+        errors.ThrowIfAny();
     }
 
     private INativeWindow Handle
@@ -96,7 +102,9 @@ public sealed partial class FrameWindow
     public void Close()
     {
         var handle = Handle;
-        if (app.ApproveClose(this, WindowCloseReason.Close)) handle.Close();
+        if (!app.ApproveClose(this, WindowCloseReason.Close)) return;
+        if (configurationComplete) handle.Close();
+        else app.CloseBeforeAttachment(this);
     }
 
     internal void Destroy() => Handle.Close();

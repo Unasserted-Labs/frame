@@ -68,6 +68,18 @@ public abstract class FrameTray : IDisposable
     private protected readonly TrayMenuItem[] Items;
     private int disposed;
     private protected bool Disposed => Volatile.Read(ref disposed) != 0;
+    private volatile bool visible;
+    internal volatile Action? LostVisibility;
+    private protected bool Visible
+    {
+        get => visible;
+        set
+        {
+            bool lost = visible && !value;
+            visible = value;
+            if (lost && !Disposed) LostVisibility?.Invoke();
+        }
+    }
 
     /// <summary>
     /// The first action is the default click. The Windows notification click can select another item.
@@ -124,8 +136,29 @@ public abstract class FrameTray : IDisposable
         if (Disposed || (uint)index >= Items.Length) return;
         // Exceptions may not cross native callback boundaries.
         try { if (primary && Items[index].OnPrimaryClick is { } click) click(); else Items[index].Invoke(); }
-        catch (Exception ex) { Trace.TraceError("Tray command failed ({0}).", ex.GetType().Name); }
+        catch (Exception ex) { ReportFailure("Tray command failed", ex); }
     }
+
+    private protected bool Checked(TrayMenuItem item)
+    {
+        try { return !Disposed && item.IsChecked?.Invoke() == true; }
+        catch (Exception ex) { ReportFailure("Tray check state failed", ex); return false; }
+    }
+
+    private protected static void ReportFailure(string message, Exception? error = null)
+    {
+        // Application-installed trace listeners must not unwind a native callback.
+        try
+        {
+            if (error == null) Trace.TraceError("{0}.", message);
+            else Trace.TraceError("{0} ({1}).", message, error.GetType().Name);
+        }
+        catch (Exception) { }
+    }
+
+    // The stalled worker may itself hold the process-wide Trace lock.
+    private protected static void ReportStopFailure(string message) =>
+        ThreadPool.UnsafeQueueUserWorkItem(static text => ReportFailure(text), message, preferLocal: false);
 
     /// <summary>Whether the OS has registered or embedded the tray item. Linux embedding is asynchronous.</summary>
     public abstract bool IsVisible { get; }
@@ -159,7 +192,7 @@ public abstract class FrameTray : IDisposable
         process.BeginErrorReadLine();
         if (process.WaitForExit(3000)) return process.ExitCode == 0;
         process.Kill();
-        process.WaitForExit();
+        process.WaitForExit(3000);
         return false;
     }
 
@@ -167,7 +200,10 @@ public abstract class FrameTray : IDisposable
     private protected abstract bool Notify(string message);
     private protected abstract void Stop();
 
-    /// <summary>Remove the icon, dismiss any flyout and stop the platform tray loop.</summary>
+    /// <summary>
+    /// Request removal of the icon, dismissal of any flyout and shutdown of the tray loop.
+    /// A blocked callback can finish on the tray thread after disposal returns.
+    /// </summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) == 0) Stop();
@@ -177,7 +213,6 @@ public abstract class FrameTray : IDisposable
 internal abstract class ThreadTray(string title, TrayMenuItem[] items) : FrameTray(title, items)
 {
     private Thread? thread;
-    protected volatile bool Visible;
     public override bool IsVisible => !Disposed && Visible;
     protected abstract void Pump(Action ready);
     protected abstract void RequestStop();
@@ -187,23 +222,31 @@ internal abstract class ThreadTray(string title, TrayMenuItem[] items) : FrameTr
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var worker = new Thread(() =>
         {
-            try { Pump(ready.SetResult); }
+            try
+            {
+                Pump(ready.SetResult);
+                if (!ready.Task.IsCompleted)
+                    ready.SetException(new InvalidOperationException("Tray stopped before registration."));
+            }
             catch (Exception ex)
             {
-                if (!ready.TrySetException(ex)) Trace.TraceError("Tray stopped ({0}).", ex.GetType().Name);
+                if (!ready.TrySetException(ex)) ReportFailure("Tray stopped", ex);
             }
             finally { Visible = false; }
         }) { IsBackground = true, Name = "FRAME tray" };
         if (OperatingSystem.IsWindows()) worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
         thread = worker;
-        ready.Task.GetAwaiter().GetResult();
+        ready.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
     }
 
     private protected override void Stop()
     {
         if (thread is not { IsAlive: true }) return;
         RequestStop();
-        if (thread != Thread.CurrentThread) thread.Join();
+        // A stuck command or an unavailable native queue must not block host shutdown.
+        // Only the worker may unwind its native resources when it resumes.
+        if (thread != Thread.CurrentThread && !thread.Join(3000))
+            ReportStopFailure("Tray thread did not exit within three seconds");
     }
 }
