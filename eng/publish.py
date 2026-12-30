@@ -14,7 +14,7 @@ from packages import HOSTS, VERSION
 
 # Dependencies first. These are the only packages the release job may upload.
 IDS = ['UnassertedLabs.Frame' + suffix for suffix in (
-    '', '.Tray', '.Native', '.AspNetCore', '.TypeScript', '.Desktop', '.Templates')]
+    '', '.Tray', '.Native', '.Overlay', '.AspNetCore', '.TypeScript', '.Desktop', '.Templates')]
 
 
 def validate(feed, version, commit):
@@ -22,7 +22,7 @@ def validate(feed, version, commit):
         raise SystemExit('Release version differs from Directory.Build.props')
     packages = {name: feed / f'{name}.{version}.nupkg' for name in IDS}
     if set(feed.glob('*.nupkg')) != set(packages.values()):
-        raise SystemExit('Expected the seven universal packages at the requested version')
+        raise SystemExit('Expected the eight universal packages at the requested version')
     for name, path in packages.items():
         with ZipFile(path) as package:
             metadata = ElementTree.fromstring(package.read(name + '.nuspec')).find('{*}metadata')

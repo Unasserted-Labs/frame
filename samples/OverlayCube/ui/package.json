@@ -1,0 +1,13 @@
+{
+  "name": "overlay-cube",
+  "private": true,
+  "scripts": {
+    "build": "esbuild app.jsx --bundle --minify --outfile=../dist/app.js"
+  },
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "pngjs": "7.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

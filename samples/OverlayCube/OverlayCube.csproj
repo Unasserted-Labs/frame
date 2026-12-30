@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Frame.Overlay/Frame.Overlay.csproj" />
+    <None Include="../../src/Frame/Frame.js" Link="frame.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="index.html;cube.*.spv;dist/app.js;dist/logo.json" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Ahwoo.BRUTAL.Glfw" Version="2026.10.4" />
+    <PackageReference Include="Ahwoo.BRUTAL.Vulkan" Version="2026.10.3" />
+    <PackageReference Include="Ahwoo.BRUTAL.Vulkan.Abstractions" Version="2026.10.3" />
+    <PackageReference GeneratePathProperty="true" Include="Ahwoo.BRUTAL.Core" Version="2026.10.4" />
+    <None Include="$(PkgAhwoo_BRUTAL_Core)/NOTICE.txt" Link="NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(PkgAhwoo_BRUTAL_Core)/LICENSE.txt" Link="BRUTAL-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

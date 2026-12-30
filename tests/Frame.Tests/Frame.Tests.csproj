@@ -6,6 +6,7 @@
     <ProjectReference Include="../../src/Frame/Frame.csproj" />
     <ProjectReference Include="../../src/Frame.TypeScript/Frame.TypeScript.csproj" />
     <ProjectReference Include="../../src/Frame.Native/Frame.Native.csproj" />
+    <ProjectReference Include="../../src/Frame.Overlay/Frame.Overlay.csproj" />
     <ProjectReference Include="../../src/Frame.Desktop/Frame.Desktop.csproj" />
     <ProjectReference Include="../../src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
     <Compile Include="../../templates/content/Html/StarterRecovery.cs" Link="StarterRecovery.cs" />

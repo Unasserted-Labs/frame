@@ -44,6 +44,9 @@ internal static partial class Host
     [LibraryImport(Dll, EntryPoint = "frame_open_inspectable")]
     internal static partial int OpenInspectable(ulong id, in HostOptions options);
 
+    [LibraryImport(Dll, EntryPoint = "frame_open_overlay")]
+    internal static partial int OpenOverlay(ulong id, in HostOptions options, nint owner);
+
     [LibraryImport(Dll, EntryPoint = "frame_command_window", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int Execute(ulong id, Command command, int a, int b, string? data);
 

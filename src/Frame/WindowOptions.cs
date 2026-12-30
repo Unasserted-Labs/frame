@@ -59,6 +59,7 @@ public sealed record WindowOptions(string Title, Uri Source, int Width = 1000, i
     public (int Left, int Top, int Right, int Bottom)? FlyoutAnchor { get; init; }
     /// <summary>Request a window without a system frame.</summary>
     public bool Borderless { get; init; }
+    internal nint OverlayOwner { get; init; }
     /// <summary>Optional native icon path on supported platforms.</summary>
     public string? Icon { get; init; }
     /// <summary>Override the WebView user agent when supported.</summary>

@@ -9,6 +9,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Frame.Native" />
+    <InternalsVisibleTo Include="Frame.Overlay" />
     <InternalsVisibleTo Include="Frame.Desktop" />
     <InternalsVisibleTo Include="Frame.TypeScript" />
     <InternalsVisibleTo Include="Frame.AspNetCore" />

@@ -8,6 +8,9 @@
 #endif
 #define NOMINMAX
 #include <windows.h>
+#include <windowsx.h>
+#include <dcomp.h>
+#pragma comment(lib, "dcomp")
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -96,6 +99,11 @@ const char* environmentFailure(HRESULT result, ICoreWebView2Environment* env) no
 struct Window : std::enable_shared_from_this<Window> {
     uint64_t id;
     HWND handle = nullptr;
+    HWND owner = nullptr;
+    ComPtr<IDCompositionDevice> composition;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> visual;
+    ComPtr<ICoreWebView2CompositionController> input;
     HICON icon = nullptr;
     HWND label = nullptr, button = nullptr;
     HFONT font = nullptr;
@@ -234,7 +242,7 @@ void Window::layout() {
 }
 
 void Window::full(bool enabled) {
-    if (flyout || fullscreen == enabled) return;
+    if (owner || flyout || fullscreen == enabled) return;
     if (enabled) {
         MONITORINFO info{sizeof(MONITORINFO)};
         if (!GetWindowPlacement(handle, &placement) ||
@@ -538,7 +546,33 @@ void Window::attach(ICoreWebView2Environment* environment) {
         ComPtr<ICoreWebView2ControllerOptions> settings;
         check(factory->CreateCoreWebView2ControllerOptions(&settings));
         check(settings->put_IsInPrivateModeEnabled(TRUE));
-        check(factory->CreateCoreWebView2ControllerWithOptions(handle, settings.Get(), completed.Get()));
+        if (!owner) {
+            check(factory->CreateCoreWebView2ControllerWithOptions(handle, settings.Get(), completed.Get()));
+            return;
+        }
+        // The overlay owns only its DWM visual. Never touch the parent's graphics device.
+        auto composed = Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
+            [weak = weak_from_this(), completed](HRESULT hr, ICoreWebView2CompositionController* view) -> HRESULT {
+                ComPtr<ICoreWebView2Controller> base;
+                if (FAILED(hr) || !view) return completed->Invoke(FAILED(hr) ? hr : E_FAIL, nullptr);
+                if (FAILED(hr = view->QueryInterface(IID_PPV_ARGS(&base)))) return completed->Invoke(hr, nullptr);
+                auto w = weak.lock();
+                if (!w || w->closed || !loop || loop->stopping) return base->Close();
+                return withWindow(weak, [&](Window& window) {
+                    window.input = view;
+                    check(DCompositionCreateDevice(nullptr, IID_PPV_ARGS(&window.composition)));
+                    check(window.composition->CreateTargetForHwnd(window.handle, TRUE, &window.target));
+                    check(window.composition->CreateVisual(&window.visual));
+                    check(window.target->SetRoot(window.visual.Get()));
+                    check(view->put_RootVisualTarget(window.visual.Get()));
+                    ComPtr<ICoreWebView2Controller2> background;
+                    check(base.As(&background));
+                    check(background->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{0, 0, 0, 0}));
+                    check(window.composition->Commit());
+                    check(completed->Invoke(S_OK, base.Get()));
+                });
+            });
+        check(factory->CreateCoreWebView2CompositionControllerWithOptions(handle, settings.Get(), composed.Get()));
     } else {
         check(environment->CreateCoreWebView2Controller(handle, completed.Get()));
     }
@@ -612,6 +646,42 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
     }
     auto w = ptr->weak_from_this().lock();
     if (!w) return DefWindowProcW(hwnd, msg, wp, lp);
+    if (w->owner) {
+        if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+        if (msg == WM_ERASEBKGND) return 1;
+        if (msg == WM_TIMER && wp == 2) {
+            // Follow the owner's client origin, including borderless fullscreen.
+            POINT origin{};
+            RECT rect{};
+            if (!IsWindow(w->owner)) { DestroyWindow(hwnd); return 0; }
+            if (ClientToScreen(w->owner, &origin) && GetWindowRect(hwnd, &rect)) {
+                const auto dpi = GetDpiForWindow(w->owner);
+                const int x = origin.x + MulDiv(w->anchor.left, dpi, 96);
+                const int y = origin.y + MulDiv(w->anchor.top, dpi, 96);
+                if (rect.left != x || rect.top != y)
+                    SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+            return 0;
+        }
+        if (w->input && ((msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || msg == WM_MOUSELEAVE)) {
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            DWORD data = 0;
+            if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
+                ScreenToClient(hwnd, &p);
+                data = static_cast<DWORD>(GET_WHEEL_DELTA_WPARAM(wp));
+            }
+            if (msg >= WM_XBUTTONDOWN && msg <= WM_XBUTTONDBLCLK) data = GET_XBUTTON_WPARAM(wp);
+            if (msg == WM_MOUSEMOVE) {
+                TRACKMOUSEEVENT leave{sizeof(leave), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&leave);
+            }
+            if (msg == WM_LBUTTONDOWN) SetCapture(hwnd);
+            if (msg == WM_LBUTTONUP && GetCapture() == hwnd) ReleaseCapture();
+            w->input->SendMouseInput(static_cast<COREWEBVIEW2_MOUSE_EVENT_KIND>(msg),
+                static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(LOWORD(wp)), data, p);
+            return 0;
+        }
+    }
     switch (msg) {
     case WM_ACTIVATE:
         if (w->flyout) {
@@ -645,6 +715,8 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
         w->handle = nullptr;
         if (loop->dialog && loop->dialogOwner == w->id)
             loop->dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));
+        if (w->input) w->input->put_RootVisualTarget(nullptr);
+        w->input.Reset();
         if (w->controller) w->controller->Close();
         w->web.Reset();
         w->controller.Reset();
@@ -694,6 +766,13 @@ void sizeWindow(Window& w, int width, int height, bool center) {
     const int cx = MulDiv(std::max(width, w.minWidth), dpi, 96);
     const int cy = MulDiv(std::max(height, w.minHeight), dpi, 96);
     if (cx <= 0 || cy <= 0) throw E_INVALIDARG;
+    if (w.owner) {
+        POINT origin{};
+        if (!ClientToScreen(w.owner, &origin) || !SetWindowPos(w.handle, nullptr,
+            origin.x + MulDiv(w.anchor.left, dpi, 96), origin.y + MulDiv(w.anchor.top, dpi, 96),
+            cx, cy, SWP_NOZORDER | SWP_NOACTIVATE)) throw E_FAIL;
+        return;
+    }
     MONITORINFO mi{sizeof(MONITORINFO)};
     RECT rect{};
     if (!GetMonitorInfoW(MonitorFromWindow(w.handle, MONITOR_DEFAULTTONEAREST), &mi) ||
@@ -737,9 +816,10 @@ void panelControls(Window& w, const char* text, const char* action) {
 }
 
 int openWindow(uint64_t id, const frame_options& o, bool developerTools,
-               const char* text = nullptr, const char* action = nullptr) {
+               const char* text = nullptr, const char* action = nullptr, HWND owner = nullptr) {
     if (!loop || loop->stopping || !id || loop->windows.contains(id)) return 0;
     auto w = std::make_shared<Window>(id);
+    w->owner = owner;
     w->source = wide(o.source);
     w->userAgent = wide(o.user_agent);
     w->minWidth = o.min_width;
@@ -753,10 +833,11 @@ int openWindow(uint64_t id, const frame_options& o, bool developerTools,
     loop->windows.emplace(id, w);
     try {
         const DWORD style = o.borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW;
-        const DWORD extended = w->flyout ? WS_EX_TOOLWINDOW | WS_EX_TOPMOST : 0;
+        const DWORD extended = owner ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP :
+            w->flyout ? WS_EX_TOOLWINDOW | WS_EX_TOPMOST : 0;
         auto hwnd = CreateWindowExW(extended, WindowClass, title.c_str(), style | WS_CLIPCHILDREN,
             o.positioned ? o.x : CW_USEDEFAULT, o.positioned ? o.y : CW_USEDEFAULT,
-            w->flyout ? 1 : o.width, w->flyout ? 1 : o.height, nullptr, nullptr, GetModuleHandleW(nullptr), w.get());
+            w->flyout ? 1 : o.width, w->flyout ? 1 : o.height, owner, nullptr, GetModuleHandleW(nullptr), w.get());
         if (!hwnd) throw E_FAIL;
         w->trace("created");
         sizeWindow(*w, o.width, o.height, !o.positioned);
@@ -775,7 +856,8 @@ int openWindow(uint64_t id, const frame_options& o, bool developerTools,
             try { loop->browser(w); }
             catch (...) { fail(id, "Could not initialize the WebView2 runtime or profile."); }
         }
-        ShowWindow(hwnd, SW_SHOW);
+        if (owner && !SetTimer(hwnd, 2, 16, nullptr)) throw E_FAIL;
+        ShowWindow(hwnd, owner ? SW_SHOWNOACTIVATE : SW_SHOW);
         if (w->flyout) SetForegroundWindow(hwnd);
         w->visibility();
         w->trace("mapped");
@@ -864,6 +946,14 @@ void frame_stop() {
     frame_wake();
 }
 
+int frame_open_overlay(uint64_t id, const frame_options* options, intptr_t owner) {
+    auto parent = reinterpret_cast<HWND>(owner);
+    DWORD pid = 0;
+    if (!parent || !GetWindowThreadProcessId(parent, &pid) || pid != GetCurrentProcessId()) return 0;
+    try { return options && options->source && openWindow(id, *options, false, nullptr, nullptr, parent); }
+    catch (...) { return 0; }
+}
+
 int frame_open(uint64_t id, const frame_options* options) {
     try { return options && options->source && openWindow(id, *options, false); }
     catch (...) { return 0; }
@@ -897,7 +987,7 @@ int frame_command_window(uint64_t id, int command, int a, int b, const char* dat
         switch (command) {
         case FRAME_SHOW:
         case FRAME_FOCUS:
-            ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+            ShowWindow(hwnd, w->owner ? SW_SHOWNOACTIVATE : IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
             w->visibility();
             if (command == FRAME_FOCUS && !w->closed) {
                 SetForegroundWindow(hwnd);

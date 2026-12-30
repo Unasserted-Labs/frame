@@ -14,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="../Frame/Frame.csproj" />
     <InternalsVisibleTo Include="Frame.Desktop" />
+    <InternalsVisibleTo Include="Frame.Overlay" />
     <InternalsVisibleTo Include="Frame.Tests" />
     <PackageDownload Include="Microsoft.Web.WebView2" Version="[$(WebViewSDK)]" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <None Include="$(NativeDir)/$(NativeFile)" Link="$(NativeFile)" CopyToOutputDirectory="PreserveNewest"

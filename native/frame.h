@@ -50,6 +50,7 @@ FRAME_API void frame_stop(void);
 FRAME_API int frame_open(uint64_t id, const frame_options *options);
 // A separate opt-in keeps frame_options ABI-compatible. Older callers always open without inspection.
 FRAME_API int frame_open_inspectable(uint64_t id, const frame_options *options);
+FRAME_API int frame_open_overlay(uint64_t id, const frame_options *options, intptr_t owner);
 FRAME_API int frame_command_window(uint64_t id, int command, int a, int b, const char *data);
 // Picker returns malloc-owned UTF-8 or null. Folder = 1, file = 0.
 FRAME_API char *frame_choose(uint64_t id, int folder);

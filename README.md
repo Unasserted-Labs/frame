@@ -35,6 +35,7 @@ For React, use `dotnet new frame-react -n MyApp` with Node.js 22 and npm, then r
 | A frontend served by your .NET host | Desktop plus `UnassertedLabs.Frame.AspNetCore` | [React](samples/React) |
 | A background process with a native menu or flyout | `UnassertedLabs.Frame.Tray` | [Tray](samples/Tray) |
 | A native status panel that opens a web workspace | `UnassertedLabs.Frame.Desktop` | [Compact](samples/Compact) |
+| Interactive web controls over a native viewport (experimental) | `UnassertedLabs.Frame.Overlay` (source build) | [Overlay cube](samples/OverlayCube) |
 
 For a standalone .NET 10 project, restore the preview from NuGet.org. Local source builds use [a different version](#development-feed). Use the following project items with the opening example. Include an `index.html` in the project directory. The package includes XML documentation for editor completion.
 

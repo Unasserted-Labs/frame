@@ -43,7 +43,8 @@ internal sealed class NativeWindow(NativeBackend backend, ulong id, WindowOption
             args.Source = Marshal.StringToCoTaskMemUTF8(options.Source.AbsoluteUri);
             args.Icon = Marshal.StringToCoTaskMemUTF8(options.Icon);
             args.UserAgent = Marshal.StringToCoTaskMemUTF8(options.UserAgent);
-            var result = options.EnableDeveloperTools ? Host.OpenInspectable(id, in args) : Host.Open(id, in args);
+            var result = options.OverlayOwner != 0 ? Host.OpenOverlay(id, in args, options.OverlayOwner)
+                : options.EnableDeveloperTools ? Host.OpenInspectable(id, in args) : Host.Open(id, in args);
             if (result == 0)
                 throw new InvalidOperationException("Could not attach the system WebView.");
         }

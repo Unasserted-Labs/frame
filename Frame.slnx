@@ -15,6 +15,7 @@
     <Project Path="src/Frame.AspNetCore/Frame.AspNetCore.csproj" />
     <Project Path="src/Frame.Desktop/Frame.Desktop.csproj" />
     <Project Path="src/Frame.Native/Frame.Native.csproj" />
+    <Project Path="src/Frame.Overlay/Frame.Overlay.csproj" />
     <Project Path="src/Frame.Tray/Frame.Tray.csproj" />
     <Project Path="src/Frame.TypeScript/Frame.TypeScript.csproj" />
     <Project Path="src/Frame/Frame.csproj" />

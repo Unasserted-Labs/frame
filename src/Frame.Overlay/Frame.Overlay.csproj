@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Attach a transparent FRAME web panel to a native Windows or X11 host.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Frame.Native/Frame.Native.csproj" />
+  </ItemGroup>
+</Project>

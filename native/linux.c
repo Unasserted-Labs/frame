@@ -1,6 +1,7 @@
 #include "frame.h"
 
 #include <gtk/gtk.h>
+#include <gdk/gdkx.h>
 #include <libnotify/notify.h>
 #include "linux-webkit.h"
 #include <stdlib.h>
@@ -16,7 +17,7 @@ typedef struct {
     gboolean visible, committed, ready;
     guint64 navigation, provisional;
     gint64 trace_start;
-} Window;
+} FrameGtkWindow;
 
 static GHashTable *windows;
 static GMainLoop *loop;
@@ -28,14 +29,15 @@ static gboolean owns_notifications;
 static GMutex wake_lock;
 static guint wake_source;
 static gboolean accepting;
+static gint overlay_loop;
 
 static gpointer key(uint64_t id) { return (gpointer)(uintptr_t)id; }
-static Window *find(gpointer id) { return windows ? g_hash_table_lookup(windows, id) : NULL; }
+static FrameGtkWindow *find(gpointer id) { return windows ? g_hash_table_lookup(windows, id) : NULL; }
 
 // Optional startup diagnostics go to stderr. Never include URLs or bridge data.
 static void trace(gpointer id, const char *stage)
 {
-    Window *w = find(id);
+    FrameGtkWindow *w = find(id);
     if (w && w->trace_start)
         g_printerr("FRAME GTK %" G_GUINT64_FORMAT " %s %.2f ms\n", (guint64)(uintptr_t)id, stage,
                    (g_get_monotonic_time() - w->trace_start) / 1000.0);
@@ -63,7 +65,8 @@ int frame_wake(void)
     // source always runs after the current callback returns.
     g_mutex_lock(&wake_lock);
     if (accepting && !wake_source)
-        wake_source = g_idle_add_full(G_PRIORITY_DEFAULT, dispatch, NULL, NULL);
+        wake_source = g_idle_add_full(g_atomic_int_get(&overlay_loop) ? G_PRIORITY_DEFAULT_IDLE : G_PRIORITY_DEFAULT,
+                                     dispatch, NULL, NULL);
     int queued = wake_source != 0;
     g_mutex_unlock(&wake_lock);
     return queued;
@@ -81,7 +84,7 @@ void frame_stop(void)
 
     GList *ids = g_hash_table_get_keys(windows);
     for (GList *it = ids; it; it = it->next) {
-        Window *w = find(it->data);
+        FrameGtkWindow *w = find(it->data);
         if (w) gtk_widget_destroy(w->window);
     }
     g_list_free(ids);
@@ -96,6 +99,7 @@ int frame_run(void *opaque, frame_callback fn, const char *name, int notificatio
     callback = fn;
     context = opaque;
     stopping = FALSE;
+    g_atomic_int_set(&overlay_loop, FALSE);
     if (notifications) notification_name = g_strdup(name);
     g_mutex_lock(&wake_lock);
     accepting = TRUE;
@@ -128,7 +132,7 @@ static void destroyed(GtkWidget *widget, gpointer id)
 
 static void visibility(GtkWidget *widget, gpointer id)
 {
-    Window *w = find(id);
+    FrameGtkWindow *w = find(id);
     if (!w || stopping || gtk_widget_in_destruction(widget)) return;
     gboolean visible = gtk_widget_get_mapped(widget) &&
         !(gdk_window_get_state(gtk_widget_get_window(widget)) & GDK_WINDOW_STATE_ICONIFIED);
@@ -145,7 +149,7 @@ static gboolean state_changed(GtkWidget *widget, GdkEventWindowState *event, gpo
 
 static GtkWidget *create_window(gpointer id, const char *title, WebKitWebView *view)
 {
-    Window *w = g_new0(Window, 1);
+    FrameGtkWindow *w = g_new0(FrameGtkWindow, 1);
     w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     w->view = view;
     g_hash_table_insert(windows, id, w);
@@ -211,7 +215,7 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
             emit(id, FRAME_POPUP, uri, NULL);
         else if (uri) {
             trace(id, "navigation");
-            Window *w = find(id);
+            FrameGtkWindow *w = find(id);
             int event = w && w->ready && repeats_anchor(view, action, uri)
                 ? FRAME_CHECK_DOCUMENT : FRAME_NAVIGATING;
             allow = emit(id, event, uri, NULL) == 1;
@@ -244,7 +248,7 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
 
 static void load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer id)
 {
-    Window *w = find(id);
+    FrameGtkWindow *w = find(id);
     if (!w) return;
     const char *uri = web.webkit_web_view_get_uri(view);
     if (event == WEBKIT_LOAD_STARTED) {
@@ -268,7 +272,7 @@ static void load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer id
 static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const char *uri,
                             GError *error, gpointer id)
 {
-    Window *w = find(id);
+    FrameGtkWindow *w = find(id);
     if (!w) return TRUE;
     // FINISHED follows both successful and failed loads. Never authorize
     // the default WebKit error page, even when its displayed URI is trusted.
@@ -299,7 +303,7 @@ static void terminated(WebKitWebView *view, WebKitWebProcessTerminationReason re
 static void message_received(WebKitUserContentManager *manager, WebKitJavascriptResult *result, gpointer id)
 {
     (void)manager;
-    Window *w = find(id);
+    FrameGtkWindow *w = find(id);
     // After a redirect get_uri can already name the provisional destination
     // while the old script is still running. This isn't a same-page hash change.
     if (!w || w->provisional) return;
@@ -359,7 +363,38 @@ static gboolean inspect_key(WebKitWebView *view, GdkEventKey *event, gpointer un
     return TRUE;
 }
 
-static int open_web_window(uint64_t number, const frame_options *options, gboolean developer_tools)
+typedef struct {
+    GdkWindow *parent;
+    int x, y, last_x, last_y;
+} OverlayPosition;
+
+static void free_position(gpointer data)
+{
+    OverlayPosition *position = data;
+    g_object_unref(position->parent);
+    g_free(position);
+}
+
+static gboolean follow_owner(GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+{
+    (void)clock;
+    OverlayPosition *position = data;
+    if (gdk_window_is_destroyed(position->parent)) {
+        gtk_widget_destroy(widget);
+        return G_SOURCE_REMOVE;
+    }
+    int x, y;
+    gdk_window_get_origin(position->parent, &x, &y);
+    if (x != position->last_x || y != position->last_y) {
+        gtk_window_move(GTK_WINDOW(widget), x + position->x, y + position->y);
+        position->last_x = x;
+        position->last_y = y;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static int open_web_window(uint64_t number, const frame_options *options, gboolean developer_tools,
+                           GdkWindow *owner)
 {
     gpointer id = key(number);
     if (!windows || stopping || !id || find(id) || !options || !options->source || !options->title) return 0;
@@ -408,6 +443,23 @@ static int open_web_window(uint64_t number, const frame_options *options, gboole
     if (options->icon) gtk_window_set_icon_from_file(top, options->icon, NULL);
     if (options->positioned) gtk_window_move(top, options->x, options->y);
     else gtk_window_set_position(top, GTK_WIN_POS_CENTER);
+    if (owner) {
+        GdkRGBA clear = {0};
+        web.webkit_web_view_set_background_color(view, &clear);
+        gtk_widget_set_visual(window, gdk_screen_get_rgba_visual(gtk_widget_get_screen(window)));
+        gtk_widget_set_app_paintable(window, TRUE);
+        gtk_window_set_skip_taskbar_hint(top, TRUE);
+        gtk_window_set_skip_pager_hint(top, TRUE);
+        gtk_window_set_focus_on_map(top, FALSE);
+        gtk_window_set_accept_focus(top, FALSE);
+        gtk_window_set_type_hint(top, GDK_WINDOW_TYPE_HINT_UTILITY);
+        gtk_widget_realize(window);
+        gdk_window_set_transient_for(gtk_widget_get_window(window), owner);
+        OverlayPosition *p = g_new0(OverlayPosition, 1);
+        *p = (OverlayPosition){g_object_ref(owner), options->x, options->y, G_MININT, G_MININT};
+        follow_owner(window, NULL, p);
+        gtk_widget_add_tick_callback(window, follow_owner, p, free_position);
+    }
     gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
     // Start the initial navigation before mapping the top-level window.
     // Otherwise the renderer may wait on an empty first frame.
@@ -418,14 +470,29 @@ static int open_web_window(uint64_t number, const frame_options *options, gboole
     return 1;
 }
 
+int frame_open_overlay(uint64_t number, const frame_options *options, intptr_t owner)
+{
+    GdkDisplay *display = gdk_display_get_default();
+    GdkScreen *screen = gdk_screen_get_default();
+    if (!owner || !GDK_IS_X11_DISPLAY(display) || !gdk_screen_is_composited(screen) ||
+        !gdk_screen_get_rgba_visual(screen)) return 0;
+    GdkWindow *parent = gdk_x11_window_foreign_new_for_display(display, (Window)owner);
+    if (!parent) return 0;
+    // A continuous render loop must yield to GTK layout, paint and WebKit IPC.
+    g_atomic_int_set(&overlay_loop, TRUE);
+    int result = open_web_window(number, options, FALSE, parent);
+    g_object_unref(parent);
+    return result;
+}
+
 int frame_open(uint64_t number, const frame_options *options)
 {
-    return open_web_window(number, options, FALSE);
+    return open_web_window(number, options, FALSE, NULL);
 }
 
 int frame_open_inspectable(uint64_t number, const frame_options *options)
 {
-    return open_web_window(number, options, TRUE);
+    return open_web_window(number, options, TRUE, NULL);
 }
 
 static void post_message(WebKitWebView *view, const char *message)
@@ -443,7 +510,7 @@ static void post_message(WebKitWebView *view, const char *message)
 int frame_command_window(uint64_t number, int command, int a, int b, const char *data)
 {
     gpointer id = key(number);
-    Window *w = find(id);
+    FrameGtkWindow *w = find(id);
     if (!w) return 0;
     GtkWindow *top = GTK_WINDOW(w->window);
     switch (command) {
@@ -485,7 +552,7 @@ static char *choose_path(uint64_t number, GtkFileChooserAction action, const cha
 {
     static gboolean picking;
     gpointer id = key(number);
-    Window *w = find(id);
+    FrameGtkWindow *w = find(id);
     if (!w || stopping || picking) return NULL;
     picking = TRUE;
     gboolean save = action == GTK_FILE_CHOOSER_ACTION_SAVE;
