@@ -40,16 +40,37 @@ internal static class Program
             int frames = 0, startUpdates = 0;
             float yaw = .3f, pitch = -.45f;
             var cursor = window.CursorPos;
-            bool f11 = false;
+            var restoreSize = window.Size;
+            var restorePosition = window.Position;
+            bool toggle = false, exit = false;
+            window.OnKey += (_, key, _, action, _) =>
+            {
+                if (action != GlfwKeyAction.Press) return;
+                if (key == GlfwKey.Escape) exit = true;
+                if (key == GlfwKey.F11) toggle = true;
+            };
 
             bool Tick()
             {
                 if (window.ShouldClose) return false;
                 Glfw.PollEvents();
-                if ((int)window.GetKey(GlfwKey.Escape) != 0) return false;
-                bool toggle = (int)window.GetKey(GlfwKey.F11) != 0;
-                if (toggle && !f11) window.Monitor = window.IsWindowed ? Glfw.PrimaryMonitor : default;
-                f11 = toggle;
+                if (exit) return false;
+                if (toggle)
+                {
+                    toggle = false;
+                    if (window.IsWindowed)
+                    {
+                        restoreSize = window.Size;
+                        restorePosition = window.Position;
+                        window.Monitor = Glfw.PrimaryMonitor;
+                    }
+                    else
+                    {
+                        window.Monitor = default;
+                        window.Size = restoreSize;
+                        window.Position = restorePosition;
+                    }
+                }
                 var pos = window.CursorPos;
                 double now = clock.Elapsed.TotalSeconds;
                 if (window.GetMouseButton((GlfwMouseButton)0) == GlfwButtonAction.Press)

@@ -39,10 +39,12 @@ The returned FrameWindow supports binding, events, resize, show, hide and close.
 
 ## Measure
 
+[Linux software Vulkan measurements](BENCHMARK.md)
+
 ```sh
 python samples/OverlayCube/benchmark.py --pairs 6 --seconds 6 --output measurements.json
 ```
 
-Each pair starts two fresh processes, with order reversed every pair. Both show the same startup logo before measurement. The overlay run waits for a React mount acknowledgement. Each run warms up for two seconds and reports host frame intervals in ms, average FPS, adapter, present mode and successful HUD calls. The harness rejects crashes, wrong modes, changing dimensions or adapters between runs and stale HUDs. Keep the window visible and leave input alone. The summary reports the median of run-level statistics. Immediate presentation is preferred with FIFO fallback. FPS measures the application loop including presentation waits, independent of monitor refresh in immediate mode. It does not measure GPU execution time or input latency.
+Each pair starts two fresh processes, with order reversed every pair. Both show the same startup logo before measurement. The overlay run waits for a React mount acknowledgement. Each run warms up for two seconds and reports host frame intervals in ms, average FPS, adapter, present mode and successful HUD calls. The harness rejects crashes, wrong modes, changing dimensions or adapters between runs and stale HUDs. Keep the window visible and leave input alone. The summary reports the median of run-level statistics. The median within-pair change compares FPS in each pair before taking the median. Immediate presentation is preferred with FIFO fallback. FPS measures the application loop including presentation waits, independent of monitor refresh in immediate mode. It does not measure GPU execution time or input latency.
 
 The bare loop calls GLFW directly. The overlay loop adds FRAME dispatch, web processes, compositing and the polling workload. Their combined cost is the quantity under test. This sample has no Vox3D workload. A busy main thread can delay web input. For a larger game, benchmark a separate render worker with bounded state snapshots.

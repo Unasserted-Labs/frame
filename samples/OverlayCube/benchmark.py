@@ -31,3 +31,8 @@ for pair in range(args.pairs):
 for key in ("fps", "p50", "p95", "p99"):
     a, b = [median(r[key] for r in rows if r["overlay"] == flag) for flag in (False, True)]
     print(f"{key}: bare {a:.3f}, overlay {b:.3f}, change {(b/a-1)*100:+.2f}%")
+changes = []
+for i in range(0, len(rows), 2):
+    bare, hud = sorted(rows[i:i+2], key=lambda row: row["overlay"])
+    changes.append(hud["fps"] / bare["fps"] - 1)
+print(f"Median within-pair FPS change: {median(changes):+.1%}")
