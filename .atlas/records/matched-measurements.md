@@ -9,7 +9,8 @@
   "origin": "history",
   "specialists": [
     "distribution",
-    "desktop"
+    "desktop",
+    "integration-dev6"
   ]
 }
 ---

@@ -8,7 +8,8 @@
   "evidence": "Owner description, 2026-12-30. a7ea29c and ee95bed. README.md, samples/React and tests/Frame.Tests/WebFlyouts.cs at 05ca105.",
   "origin": "conversation",
   "specialists": [
-    "desktop"
+    "desktop",
+    "integration"
   ]
 }
 ---

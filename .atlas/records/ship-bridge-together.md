@@ -9,7 +9,8 @@
   "origin": "history",
   "specialists": [
     "distribution",
-    "bridge"
+    "bridge",
+    "integration"
   ]
 }
 ---
