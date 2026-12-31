@@ -8,7 +8,8 @@
   "evidence": "a8258b7, a0f87e4 and b944526. docs/bridge.md, docs/architecture.md and tests/Frame.Tests/DocumentLifetimeTests.cs at 05ca105.",
   "origin": "test",
   "specialists": [
-    "bridge"
+    "bridge",
+    "integration"
   ]
 }
 ---

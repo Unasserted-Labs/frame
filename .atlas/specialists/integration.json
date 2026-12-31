@@ -1,0 +1,16 @@
+{
+  "id": "integration",
+  "name": "FRAME application integration",
+  "description": "Integrate the desktop host, browser bridge and tray into an application.",
+  "aliases": [],
+  "paths": [
+    "docs/bridge.md",
+    "docs/frontend.md",
+    "docs/closing.md",
+    "docs/distribution.md"
+  ],
+  "source": "https://github.com/Unasserted-Labs/frame",
+  "compatibleWith": [
+    "0.1.0-preview.1"
+  ]
+}

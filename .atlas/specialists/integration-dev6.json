@@ -1,0 +1,15 @@
+{
+  "id": "integration-dev6",
+  "name": "FRAME application integration for dev.6",
+  "description": "Coordinate browser commands and compare tray and workspace performance in applications using FRAME dev.6.",
+  "aliases": [],
+  "paths": [
+    "src/Frame/Frame.js",
+    "src/Frame.Desktop/Factory.cs",
+    "benchmarks/README.md"
+  ],
+  "source": "https://github.com/Unasserted-Labs/frame",
+  "compatibleWith": [
+    "0.1.0-dev.6"
+  ]
+}

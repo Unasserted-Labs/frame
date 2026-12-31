@@ -9,7 +9,8 @@
   "origin": "test",
   "specialists": [
     "desktop",
-    "bridge"
+    "bridge",
+    "integration"
   ]
 }
 ---
