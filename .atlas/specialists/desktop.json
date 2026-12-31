@@ -1,0 +1,13 @@
+{
+  "id": "desktop",
+  "name": "Desktop lifetime",
+  "description": "Choose how native hosts, windows, tray surfaces and background services start, recover and close.",
+  "aliases": [],
+  "paths": [
+    "src/Frame.Desktop",
+    "src/Frame.Native",
+    "src/Frame.Tray",
+    "src/Frame/FrameWindow.cs",
+    "docs/closing.md"
+  ]
+}

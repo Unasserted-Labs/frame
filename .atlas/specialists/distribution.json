@@ -1,0 +1,13 @@
+{
+  "id": "distribution",
+  "name": "Packaging and measurement",
+  "description": "Choose compatible packages and interpret startup, deployment and resource measurements.",
+  "aliases": [],
+  "paths": [
+    "eng",
+    "templates",
+    "benchmarks",
+    "docs/distribution.md",
+    "docs/release.md"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "bridge",
+  "name": "Web and .NET bridge",
+  "description": "Connect a web frontend to the host while keeping commands and replies bound to the right document.",
+  "aliases": [],
+  "paths": [
+    "src/Frame/Frame.js",
+    "src/Frame/BridgeProtocol.cs",
+    "src/Frame.TypeScript",
+    "docs/bridge.md"
+  ]
+}
